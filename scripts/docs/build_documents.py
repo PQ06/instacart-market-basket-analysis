@@ -10,7 +10,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 
@@ -53,7 +52,7 @@ def charts() -> None:
         ax.grid(axis="x", alpha=0.15)
         ax.set_axisbelow(True)
         fig.tight_layout(pad=1.2)
-        fig.savefig(FIGURES / f"{name}.pdf", bbox_inches="tight")
+        fig.savefig(FIGURES / f"{name}.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
         plt.close(fig)
 
     uses = list(range(1, 7))
@@ -69,7 +68,7 @@ def charts() -> None:
     ax.grid(alpha=0.15)
     ax.legend(frameon=False, loc="upper left")
     fig.tight_layout(pad=1.2)
-    fig.savefig(FIGURES / "cache.pdf", bbox_inches="tight")
+    fig.savefig(FIGURES / "cache.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
 
@@ -91,7 +90,7 @@ def charts() -> None:
     ax.grid(alpha=0.15)
     ax.legend(frameon=False, loc="lower right", fontsize=10)
     fig.tight_layout(pad=1.1)
-    fig.savefig(FIGURES / "product-concentration.pdf", bbox_inches="tight")
+    fig.savefig(FIGURES / "product-concentration.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
     groups = profile["basket_groups"]
@@ -108,7 +107,7 @@ def charts() -> None:
     ax.set_axisbelow(True)
     ax.legend(frameon=False, loc="upper left", fontsize=11)
     fig.tight_layout(pad=1.1)
-    fig.savefig(FIGURES / "basket-expansion.pdf", bbox_inches="tight")
+    fig.savefig(FIGURES / "basket-expansion.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(10, 3.2))
@@ -125,7 +124,7 @@ def charts() -> None:
     ax.spines[["top", "right", "left"]].set_visible(False)
     ax.tick_params(axis="y", length=0, pad=12)
     fig.tight_layout(pad=1.2)
-    fig.savefig(FIGURES / "recency.pdf", bbox_inches="tight")
+    fig.savefig(FIGURES / "recency.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.2), sharex=True, sharey=True)
@@ -143,7 +142,7 @@ def charts() -> None:
         ax.spines[["top", "right", "left"]].set_visible(False)
     fig.supxlabel("Event time relative to window end (seconds); shaded area is the latest 30 seconds", fontsize=11)
     fig.tight_layout(pad=1.1)
-    fig.savefig(FIGURES / "demand-patterns.pdf", bbox_inches="tight")
+    fig.savefig(FIGURES / "demand-patterns.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
     evaluation = json.loads((DOCS / "assets/evaluation.json").read_text())
@@ -168,7 +167,7 @@ def charts() -> None:
         axes[0].text(quality + .009, y_pos, f"{quality:.3f}", va="center", fontsize=11)
         axes[1].text(count * 1.2, y_pos, f"{count:,}", va="center", fontsize=11)
     fig.tight_layout(pad=1.2)
-    fig.savefig(FIGURES / "baselines.pdf", bbox_inches="tight")
+    fig.savefig(FIGURES / "baselines.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
 
@@ -183,25 +182,13 @@ def convert(pandoc: str, source: str, target: str, *, slides: bool = False) -> N
     if slides:
         command += ["--to=beamer", "--slide-level=2", "--include-in-header=latex/slides-header.tex"]
     else:
-        command += ["--to=latex", "--toc", "--toc-depth=2", "--number-sections",
+        command += ["--to=latex", "--toc", "--toc-depth=1", "--number-sections",
                     "--natbib", "--bibliography=latex/references.bib", "-V", "biblio-style=unsrtnat",
                     "-V", "natbiboptions=numbers,sort&compress", "-V", "documentclass=article",
                     "-V", "papersize=a4", "-V", "fontsize=11pt", "-V", "geometry:margin=23mm",
                     "--include-in-header=latex/report-header.tex"]
     run(command)
 
-    if not slides:
-        path = DOCS / target
-        text = path.read_text(encoding="utf-8")
-
-        def keep_short_table(match: re.Match[str]) -> str:
-            table = match.group(0)
-            if table.count("\\\\") <= 14:
-                return re.sub(r"\\\\\n", lambda _: "\\\\*\n", table)
-            return table
-
-        text = re.sub(r"\\begin\{longtable\}.*?\\end\{longtable\}", keep_short_table, text, flags=re.S)
-        path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def main() -> None:

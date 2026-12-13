@@ -65,7 +65,7 @@ def cancellation_wave(
     order_base = tag_order_base(tag)
     events = []
     for idx in range((count - 2) // 2):
-        at = clock - timedelta(seconds=36 + idx % 3)
+        at = clock - timedelta(seconds=18)
         for action in ("purchase", "cancel"):
             events.append(record(
                 f"cu-{action}-{tag}-{idx}", order_base + idx,

@@ -493,9 +493,9 @@ def create_app(
                     active_wm = _parse_event_time(raw_wm.strip())
                 except ValueError:
                     active_wm = None
-            if scenario in {"out_of_order_late", "feed_replay"}:
+            if scenario in {"out_of_order_late", "feed_replay", "cancellation_undo"}:
                 if active_wm is None or active_wm.timestamp() <= 30:
-                    return _error(request, 409, "watermark_not_ready", "Wait for the startup warm-up watermark before testing late records.")
+                    return _error(request, 409, "watermark_not_ready", "Wait for the startup warm-up watermark before testing temporal scenarios.")
                 if active_wm >= now_utc - timedelta(seconds=18):
                     return _error(request, 409, "event_clock_conflict", "The active watermark is ahead of the scenario clock; start a fresh live session.")
             graph_ver = pointer.get("graph_version") if isinstance(pointer, dict) else None

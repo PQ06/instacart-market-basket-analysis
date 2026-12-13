@@ -1,10 +1,8 @@
-\begin{tikzpicture}[>=Stealth,font=\small]
-\node[box,text width=3.0cm] (in) at (0,0) {Same Parquet\\Join + Agg};
-\node[live,text width=3.2cm] (pd) at (4.1,0.9) {1. Pandas\\single-process RSS};
-\node[live,text width=3.2cm] (sp) at (4.1,-0.9) {2. Spark (2c + 2c)\\Driver + Workers RSS};
-\node[state,text width=3.3cm] (chk) at (8.5,0) {Output equality\\before timing};
-\draw[flow] (in.east)|-(pd.west);
-\draw[flow] (in.east)|-(sp.west);
-\draw[flow] (pd.east)|-(chk.west);
-\draw[flow] (sp.east)|-(chk.west);
+\begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
+\node[box,text width=2.6cm] (in) at (0,0) {Same Parquet input\\Join and aggregate};
+\node[live,text width=2.6cm] (pd) at (4,0) {1. Pandas\\Single-process RSS};
+\node[live,text width=2.6cm] (sp) at (8,0) {2. Spark\\Driver + worker RSS};
+\node[state,text width=2.6cm] (chk) at (12,0) {Reconcile outputs\\Interpret time and memory};
+\draw[flow] (in)--(pd); \draw[flow] (pd)--node[above,font=\scriptsize]{then}(sp); \draw[flow] (sp)--(chk);
+\node[font=\scriptsize,align=center,text width=12cm] at (6,-1.45) {Sequential runs under the declared memory budget. Streaming pauses during measurement.};
 \end{tikzpicture}

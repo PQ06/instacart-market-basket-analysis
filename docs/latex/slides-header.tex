@@ -6,7 +6,9 @@
 \setbeamerfont{title}{size=\LARGE,series=\bfseries}
 \setbeamerfont{caption}{size=\scriptsize}
 \setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{footline}{\hfill\color{navy!65}\scriptsize\insertframenumber\hspace{0.65cm}\vspace{0.3cm}}
+\newcommand{\currentphase}{}
+\newcommand{\phase}[1]{\gdef\currentphase{#1}}
+\setbeamertemplate{footline}{\hspace{0.7cm}\color{navy!65}\scriptsize\currentphase\hfill\color{navy!65}\scriptsize\insertframenumber\hspace{0.65cm}\vspace{0.3cm}}
 \setbeamersize{text margin left=0.7cm,text margin right=0.7cm}
 \setbeamertemplate{itemize items}[circle]
 \setbeameroption{hide notes}

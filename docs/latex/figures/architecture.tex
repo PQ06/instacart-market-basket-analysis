@@ -1,4 +1,4 @@
-\begin{tikzpicture}[>=Stealth,font=\small]
+\begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
 \node[box,text width=2.4cm] (raw) at (0,1.5) {\textbf{Public source}\\orders + item facts\\product dimensions};
 \node[box,text width=2.6cm] (lake) at (4,1.5) {\textbf{Historical tables}\\Iceberg / Parquet\\on HDFS};
 \node[box,text width=2.7cm] (batch) at (8.2,1.5) {\textbf{Spark batch}\\features + ALS\\graph + ranker};

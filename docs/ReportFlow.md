@@ -27,7 +27,7 @@ The project adopts a Lambda architecture [@marz2015]. A batch layer constructs h
 
 ## Questions and contributions
 
-The study addresses three questions:
+Figure \ref{fig:clocks} motivates three questions:
 
 1. How can detailed feature construction and distributed execution be bounded while preserving the analytical question?
 2. How can a stream preserve event semantics through disorder, duplication and interruption while controlling backlog and state?
@@ -43,9 +43,11 @@ The dataset is a substantial educational workload rather than evidence of an int
 
 The Instacart competition dataset contains orders, order-product facts and product dimensions [@instacart2017]. An item fact represents one product in one order. Order identifiers connect facts to users and order sequences; product identifiers connect them to catalog metadata. This grain determines uniqueness checks, aggregation keys and cancellation semantics.
 
-\begingroup\small
-\begin{longtable}{@{}p{0.30\linewidth}p{0.18\linewidth}p{0.44\linewidth}@{}}
-\caption{Dataset population and roles.}\label{tab:data}\\
+\begin{table}[H]
+\centering
+\small
+\caption{Dataset population and roles.}\label{tab:data}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.30\linewidth}>{\raggedright\arraybackslash}p{0.18\linewidth}>{\raggedright\arraybackslash}p{0.44\linewidth}@{}}
 \toprule
 \textbf{Relation or population} & \textbf{Size} & \textbf{Role}\\
 \midrule
@@ -57,10 +59,10 @@ Products & 49,688 & Candidate catalog and product dimensions.\\
 Aisles / departments & 134 / 21 & Small dimension relations.\\
 Users with labels & 131,209 & Final evaluation population.\\
 \bottomrule
-\end{longtable}
-\endgroup
+\end{tabular}
+\end{table}
 
-The combined fact population contains 33,819,106 interactions. Historical recommendation features use prior facts. The official train basket supplies final truth and is excluded from fitting. Competition test users have no supplied target basket and do not enter the accuracy denominator.
+Table \ref{tab:data} and Figure \ref{fig:grain} separate the relational populations and their join keys. The combined fact population contains 33,819,106 interactions. Historical recommendation features use prior facts. The official train basket supplies final truth and is excluded from fitting. Competition test users have no supplied target basket and do not enter the accuracy denominator.
 
 \begin{figure}
 \centering
@@ -95,7 +97,15 @@ The source supplies order sequence, day-of-week, hour and gaps between orders, r
 \label{fig:time}
 \end{figure}
 
-Synthetic calendar placement, arrival rate and injected disorder are experimental controls. Historical recency therefore uses order age where that is the observed quantity. The live demonstration records ingestion time separately from the event time that determines windows.
+Figure \ref{fig:time} makes the distinction between reconstructed event time and replay arrival explicit. Synthetic calendar placement, arrival rate and injected disorder are experimental controls. Historical recency therefore uses order age where that is the observed quantity. The live demonstration records ingestion time separately from the event time that determines windows.
+
+## Experimental event model
+
+The historical task and the event task have different grains. Historical facts record membership of a product in a basket. The synthetic event layer adds action identity, arrival order and a cancellation operation so that streaming behavior can be examined. These extra fields are experimental instrumentation; they are not recovered observations of a production checkout system.
+
+Let an action be \(e=(i,k,a,t,\tau)\), where \(i\) is its event identity, \(k=(o,p)\) its order/product key, \(a\) its action, \(t\) its event time and \(\tau\) its ingestion time. Repeated delivery preserves \(i\). A cancellation shares the business key of its purchase but has a different identity. Consequently, event deduplication and business-state reconciliation solve different problems: the former removes repeated delivery of an action, while the latter decides the state of an order line.
+
+The signed trend treats purchases and cancellations as contributions to an event-time window. The durable line table instead records a terminal business state. A purchase and cancellation can have zero signed contribution when their times belong to the same windows, while the line table retains a cancellation tombstone. The table and trend need not have equal row counts because they answer different questions.
 
 ## Prediction and available information
 
@@ -111,6 +121,10 @@ Internal learning hides the last eligible prior basket and constructs features f
 \end{figure}
 
 Conservation and leakage checks precede model interpretation. Counts and keys are reconciled across stages. Target baskets are excluded from the histories used to construct behavioral features, graph edges, collaborative signals and item priors.
+
+The evaluation task is basket membership rather than exact cart ordering. The supplied target identifies products purchased later, but does not identify every item a user considered and rejected. A zero candidate label therefore means that the product is absent from that target basket. It cannot support a broader claim that the user dislikes it.
+
+The population distinctions also matter computationally. Users with history can receive batch recommendations even when no labeled target is supplied. Users without an official target are excluded only from measured accuracy, not from inference. The classifier fitting cap limits parameter estimation; it does not redefine the population served by the pipeline.
 
 # Recommendation method
 
@@ -132,7 +146,7 @@ In an illustrative history ending at order 10, product A appears in orders 2, 5 
 \label{fig:recency}
 \end{figure}
 
-Cycle alignment compares the mean repeat gap with orders elapsed since the last purchase. Recent streak measures presence in the latest three order positions. These are complementary behavioral descriptions, not independent causal explanations.
+Figure \ref{fig:recency} shows why purchase count alone does not encode recency. Cycle alignment compares the mean repeat gap with orders elapsed since the last purchase. Recent streak measures presence in the latest three order positions. These are complementary behavioral descriptions, not independent causal explanations.
 
 ## Collaborative and graph signals
 
@@ -164,13 +178,26 @@ The catalog implies about 10.25 billion possible user-product pairs. The candida
 \label{fig:candidates}
 \end{figure}
 
-Across 206,209 users, the upper bound is 18,558,810 pairs before deduplication reduces it further. Candidate recall is
+Figure \ref{fig:candidates} places the candidate limit before detailed feature assembly. Across 206,209 users, the upper bound is 18,558,810 pairs before deduplication reduces it further. Candidate recall is
 
 $$
 \operatorname{Recall}_{C}(u)=\frac{|C(u)\cap Y_u|}{|Y_u|}.
 $$
 
 It is evaluated separately because ranking cannot recover an omitted target. The candidate limit is consequently both a computational decision and a relevance constraint.
+
+## Computational budget and retrieval loss
+
+Write \(U\) for the number of historical users, \(P\) for catalog size, \(c\) for the per-user candidate bound and \(d\) for feature dimension. Exhaustive feature assembly exposes \(UPd\) scalar feature positions before considering join overhead. Restricting feature construction to retrieved candidates changes that exposure to at most \(Ucd\). With \(c=90\) and \(d=10\), the bound is 185,588,100 scalar positions rather than approximately 102.46 billion.
+
+These are arithmetic bounds, not an in-memory allocation or a measured speedup. Spark rows also carry keys, types, null metadata and execution overhead; intermediate joins and model operations have their own costs. The useful design consequence is that detailed feature assembly scales with a controlled candidate relation rather than the full Cartesian space.
+
+For the same target and \(K\),
+\[
+ \operatorname{Recall@K}(u)\leq
+ \frac{|C(u)\cap Y_u|}{|Y_u|}.
+\]
+A better classifier cannot overcome a missing candidate. Increasing a source limit can improve this ceiling but also increases joins, scoring work and possibly redundant candidates. Deduplication makes overlapping retrieval sources cheaper downstream without making their retrieval free. The source limits are thus workload choices whose quality should be examined through candidate recall, rather than assumed optimal.
 
 ## Binary next-basket ranking
 
@@ -198,7 +225,22 @@ Fitting uses binary cross-entropy with L2 regularization. The output is a candid
 \label{fig:training}
 \end{figure}
 
-Classifier fitting is capped at 15,000 users to control cost. Approximately one quarter form a deterministic validation fold. The complete preprocessing/classifier pipeline is fitted on the remaining users and assessed by held-out ROC AUC, then refitted on the full capped cohort. This user split complements the chronological split.
+Figure \ref{fig:training} summarizes the learning dependencies. Classifier fitting is capped at 15,000 users to control cost. Approximately one quarter form a deterministic validation fold. The complete preprocessing/classifier pipeline is fitted on the remaining users and assessed by held-out ROC AUC, then refitted on the full capped cohort. This user split complements the chronological split.
+
+### Learning procedure and validity
+
+The procedure has six logical stages:
+
+1. Select eligible users and freeze each internal target basket.
+2. Construct permitted histories with that basket removed. Derive collaborative, graph and item-prior signals from the permitted relation.
+3. Retrieve candidates, deduplicate user/product keys and attach the ten features. Join the frozen target only to construct binary labels.
+4. Divide the fitting cohort by user. Fit standardization and logistic classification on the fitting fold, then assess the reserved users.
+5. Refit the complete preprocessing/classifier pipeline on the capped learning cohort.
+6. Reconstruct inference signals from all permitted prior baskets, score historical users and evaluate against the untouched official target.
+
+The sequence separates information availability from parameter fitting. Reusing a graph built with the hidden basket would disclose target co-occurrences even if the target rows were removed from the final feature join. Similarly, standardizing on the validation fold would expose its feature distribution to fitting. The unit of classifier validation is the user because candidates belonging to one household share behavioral information.
+
+An internal ROC AUC measures discrimination among the constructed candidate examples. Final NDCG, recall and precision assess the ordered recommendation task on the official labeled population. They are complementary quantities, and candidate-conditioned class imbalance prevents interpreting a sigmoid score as a calibrated catalog-wide purchase probability without further evaluation.
 
 ## Batch inference and online ranking
 
@@ -211,7 +253,7 @@ Batch inference constructs historical features for the full user population and 
 \label{fig:inference}
 \end{figure}
 
-At request time, personal Top-20 and finalized trend Top-20 yield at most 40 distinct candidates. Verified graph metadata supplies topology. The default serving score is
+Figure \ref{fig:inference} separates offline scoring from the smaller request path. At request time, personal Top-20 and finalized trend Top-20 yield at most 40 distinct candidates. Verified graph metadata supplies topology. The default serving score is
 
 $$
 S(u,p)=\alpha\widehat s_{u,p}+
@@ -249,7 +291,7 @@ Spark SQL exposes relational expressions to optimization and distributed executi
 \label{fig:joinplan}
 \end{figure}
 
-For an unpartitioned fact relation of \(N\) rows and width \(w_F\), redistribution moves a volume proportional to \(Nw_F\), in addition to dimension work and sorting. Broadcasting a dimension of size \(D\) to \(P\) workers instead replicates approximately \(PD\). The strategy is advantageous when the replicated relation fits worker memory. Broadcast decisions therefore follow size and plan inspection.
+The two plans in Figure \ref{fig:joinplan} differ in data movement. For an unpartitioned fact relation of \(N\) rows and width \(w_F\), redistribution moves a volume proportional to \(Nw_F\), in addition to dimension work and sorting. Broadcasting a dimension of size \(D\) to \(P\) workers instead replicates approximately \(PD\). The strategy is advantageous when the replicated relation fits worker memory. Broadcast decisions therefore follow size and plan inspection.
 
 Controlled comparisons disable competing automatic plan changes. Output reconciliation then confirms that the physical strategy changed while the analytical answer remained fixed.
 
@@ -273,6 +315,14 @@ C_{\mathrm{cached}}(n)=B+(n-1)R.
 $$
 
 The comparison includes \(B\), rather than presenting only a fast repeated read. Reuse and eviction determine whether persistence is worthwhile.
+
+## Stage boundaries and resource tradeoffs
+
+Materialization is useful when it changes the lifetime of expensive work. A wide lineage may repeatedly expand joins or retain large dependencies until a later publication action. Writing a concrete Parquet relation exchanges additional sequential I/O and storage for a simpler downstream plan and a clear point at which previous state can be released. A cache instead benefits repeated consumers of the same narrow relation during a stage. Treating these as interchangeable persistence mechanisms obscures their different failure and memory behavior.
+
+Let a projected source batch contain \(b\) rows of width \(w\). Its direct column storage is proportional to \(bw\), whereas a full source load is proportional to \(Nw\). Batch iteration removes the full-table term from that local read step. It does not remove memory held by buffered writers, sorting, joins or native libraries. Bounded ingestion therefore combines projected reads, bounded synthesis and bounded writer ownership, rather than relying on a batch-size label alone.
+
+Distributed execution also has a physical lower bound. If the largest partition contains much more work than its peers, completion waits for that partition even when other workers are idle. Narrow projections reduce bytes moved; partitioning redistributes keys; pre-aggregation reduces repeated downstream evidence. These measures address different costs. Increasing worker count cannot by itself eliminate a hot key or quadratic pair generation.
 
 ## Graph expansion and skew
 
@@ -298,7 +348,7 @@ unordered pair occurrences. Ten products yield 45 pairs; 100 yield 4,950. Filter
 \label{fig:pairs}
 \end{figure}
 
-Prior baskets imply 238,428,378 pair occurrences, about 7.35 times the item-fact count. Baskets above 20 products constitute 9.44% of baskets and 25.33% of item rows, but generate 47.68% of pair occurrences. This concentration motivates narrow edge representations, deliberate edge partitioning and staging before iterative PageRank. The counts describe intermediate work, rather than distinct retained edges or processing time.
+Figure \ref{fig:graphcost} distinguishes raw pair generation from the retained graph. Prior baskets imply 238,428,378 pair occurrences, about 7.35 times the item-fact count. Baskets above 20 products constitute 9.44% of baskets and 25.33% of item rows, but generate 47.68% of pair occurrences. This concentration motivates narrow edge representations, deliberate edge partitioning and staging before iterative PageRank. The counts describe intermediate work, rather than distinct retained edges or processing time.
 
 # Streaming correctness and persistent state
 
@@ -321,7 +371,7 @@ Structured Streaming combines incremental execution with event-time state [@armb
 \label{fig:watermark}
 \end{figure}
 
-The live profile uses 30-second and 120-second horizons, a 10-second slide and a 30-second lateness allowance. Windows are start-inclusive and end-exclusive. Boundary fixtures preserve timestamp precision, including actions with the same logical time.
+Figure \ref{fig:watermark} shows the progress condition for completion. The live profile uses 30-second and 120-second horizons, a 10-second slide and a 30-second lateness allowance. Windows are start-inclusive and end-exclusive. Boundary fixtures preserve timestamp precision, including actions with the same logical time.
 
 A startup primer establishes processed input, an initialized watermark and an initial trend publication before readiness. A late-event experiment rejects an uninitialized or incompatible clock, making its temporal categories meaningful.
 
@@ -355,7 +405,7 @@ with normalization within a finalized window. At \(L/S=4\) and \(C_l=20\), short
 \label{fig:demand}
 \end{figure}
 
-Signed cancellation is a defined window operation. Same-time purchase/cancellation actions remain distinct through deduplication and cancel during aggregation. Quantities, amendments and repeated reversals require a richer transaction model.
+Figure \ref{fig:demand} illustrates the short-tail distinction independently of total volume. Signed cancellation is a defined window operation. Same-time purchase/cancellation actions remain distinct through deduplication and cancel during aggregation. Quantities, amendments and repeated reversals require a richer transaction model.
 
 ## Admission and state solve different pressures
 
@@ -368,7 +418,7 @@ An offset cap limits input admitted per trigger. Watermarking and eviction contr
 \label{fig:backpressure}
 \end{figure}
 
-The cap of 3,000 offsets per five-second trigger gives a nominal admission ceiling near 600 records/s before processing delays. A planned 2,000-base-record/s burst deliberately exceeds it. This is an overload and catch-up experiment, rather than a sustained-throughput result at the producer's requested rate.
+Figure \ref{fig:backpressure} separates input pressure from state retirement. The cap of 3,000 offsets per five-second trigger gives a nominal admission ceiling near 600 records/s before processing delays. A planned 2,000-base-record/s burst deliberately exceeds it. This is an overload and catch-up experiment, rather than a sustained-throughput result at the producer's requested rate.
 
 ## Durable order-line state and replay
 
@@ -377,6 +427,26 @@ Explicit synchronization writes one terminal state per order/product key into Ic
 Complete broker fences include empty partitions. A table merge and its offset-property update are separate commits. Interruption between them can replay the input, and the idempotent merge converges to the defined line state. Topic recreation begins a new source lifetime and requires coordinated reset of its derived state.
 
 Iceberg publishes atomic table snapshots. Compaction rewrites small files, while expiration bounds retained snapshots [@icebergwrites]. Maintenance uses a two-file minimum and retains at least five snapshots. It is explicit work, independent of Kafka acknowledgement.
+
+### Convergent business-state reconciliation
+
+For a key \(k\), define an ordering over valid actions in which cancellation dominates purchase. Among actions of the same type, later event time wins, followed by a deterministic event-identity tie break. Let \(a\sqcup b\) select the dominant action. The selection is idempotent, commutative and associative:
+\[
+ a\sqcup a=a,\qquad a\sqcup b=b\sqcup a,\qquad
+ (a\sqcup b)\sqcup c=a\sqcup(b\sqcup c).
+\]
+The terminal state is the dominant action among all actions observed for that key. This formulation explains why duplicated intervals and arrival reordering converge. It also defines the business restriction: cancellation is terminal for this order line. A later reactivation or quantity amendment needs a richer model rather than a change in delivery order.
+
+\begin{figure}
+\centering
+\diagram{line-state}
+\caption{Terminal order-line reconciliation. Repeated or reordered delivery converges to the same state; cancellation remains visible as a tombstone.}
+\label{fig:linestate}
+\end{figure}
+
+Figure \ref{fig:linestate} separates three cases that an aggregate alone can hide. A repeated purchase leaves a purchase state. A cancellation can arrive before the corresponding purchase and must still dominate it. A repeated cancellation remains the same terminal state. Retaining the tombstone is essential: deleting the line entirely would allow a replayed purchase to recreate it.
+
+For incremental synchronization, each source partition has a beginning offset, a stored next offset and a captured ending offset. The finite interval between the stored and ending offsets defines the input of a synchronization attempt. Empty partitions still belong in the fence. The merge precedes advancement of the stored offsets, so an interruption can repeat an interval rather than silently skip uncommitted actions. This is replay-safe reconciliation across separate commits, not a distributed transaction between Kafka and Iceberg.
 
 ## Recovery follows the state owner
 
@@ -389,7 +459,7 @@ The recovery protocol seeds identities, fences completed input, stops an explici
 \label{fig:recovery}
 \end{figure}
 
-This verifies a particular continuity property. Complete state-key equality and all finalized product outputs require additional checks. Kubernetes process replacement, query checkpointing and serving publication are therefore treated separately.
+Figure \ref{fig:recovery} assigns each recovery observation to its owning mechanism. This verifies a particular continuity property. Complete state-key equality and all finalized product outputs require additional checks. Kubernetes process replacement, query checkpointing and serving publication are therefore treated separately.
 
 # Serving coherence and deployment
 
@@ -404,7 +474,15 @@ Model and graph outputs are published as complete generations. A serving result 
 \label{fig:publication}
 \end{figure}
 
-Calculation and visibility are separated: requests can read a complete generation while another is prepared. Source changes and stale promotion attempts are detected. This publication protocol does not create a transaction across Kafka, Iceberg and MongoDB; identities and replay rules connect those boundaries.
+Figure \ref{fig:publication} separates calculation from visibility: requests can read a complete generation while another is prepared. Source changes and stale promotion attempts are detected. This publication protocol does not create a transaction across Kafka, Iceberg and MongoDB; identities and replay rules connect those boundaries.
+
+### Read consistency during publication
+
+A generation identifies a complete result together with the model, graph and trend sources used to construct it. Preparation can take longer than a request, so readers continue using the preceding published generation while new rows are assembled. Validation establishes completeness and compatible source identities before promotion. A guarded change to the active reference then selects the new generation.
+
+This design narrows the consistency problem. Readers must resolve an active identity and read rows belonging to that identity; they must not independently select whichever model and trend happen to look newest. An unsuccessful preparation leaves the preceding complete result readable. A stale promotion attempt must not overwrite a newer accepted choice. Retaining immutable earlier generations permits inspection and repeatability while maintenance controls retained storage.
+
+The resulting freshness is attributable. A response can name the batch source and the finalized trend source that produced its scores. A changed trend identity shows a new accepted input to ranking, even if the final product order remains unchanged. Conversely, a different list without source identities would not establish whether the change came from demand, model replacement or an inconsistent read.
 
 ## Warm and cold users
 
@@ -417,7 +495,7 @@ A user with a published personal list receives the hybrid score. A user without 
 \label{fig:users}
 \end{figure}
 
-Live purchases affect global demand after processing, finalization and publication. They reach Iceberg through explicit synchronization. Personal factors, graph-derived history and personal rankings remain batch views. Warming a new user requires integrating live history and publishing a new batch generation; an unchanged historical rerun cannot provide that information.
+Figure \ref{fig:users} shows the two request paths. Live purchases affect global demand after processing, finalization and publication. They reach Iceberg through explicit synchronization. Personal factors, graph-derived history and personal rankings remain batch views. Warming a new user requires integrating live history and publishing a new batch generation; an unchanged historical rerun cannot provide that information.
 
 ## Ownership and observability
 
@@ -436,7 +514,7 @@ The deployment runs Spark Standalone inside Kubernetes. HDFS, Kafka and MongoDB 
 \label{fig:kubernetes}
 \end{figure}
 
-The deployment exercises resource specification, discovery, persistent volumes, network isolation, bounded jobs and teardown. The team completed a fixture/acceptance run; its detailed timings are not used in the quantitative analysis below. Additional pods on the same host would share its physical budget, so this topology establishes integration scope rather than multi-host scaling or high availability.
+Figure \ref{fig:kubernetes} shows services and transient work within the host boundary. The deployment exercises resource specification, discovery, persistent volumes, network isolation, bounded jobs and teardown. The team completed a fixture/acceptance run; its detailed timings are not used in the quantitative analysis below. Additional pods on the same host would share its physical budget, so this topology establishes integration scope rather than multi-host scaling or high availability.
 
 # Experimental methodology
 
@@ -444,9 +522,11 @@ The deployment exercises resource specification, discovery, persistent volumes, 
 
 Table \ref{tab:experiments} separates measurements and descriptive analyses with different purposes.
 
-\begingroup\small
-\begin{longtable}{@{}p{0.20\linewidth}p{0.42\linewidth}p{0.30\linewidth}@{}}
-\caption{Experimental scope.}\label{tab:experiments}\\
+\begin{table}[H]
+\centering
+\small
+\caption{Experimental scope.}\label{tab:experiments}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.20\linewidth}>{\raggedright\arraybackslash}p{0.42\linewidth}>{\raggedright\arraybackslash}p{0.30\linewidth}@{}}
 \toprule
 \textbf{Study} & \textbf{Inputs and environment} & \textbf{Observation}\\
 \midrule
@@ -456,10 +536,10 @@ Ranking baselines & 131,209 users with nonempty official train truth; prior-only
 Controlled publication & Spark local two-thread execution, Kafka 3.7, MongoDB 7; 48 planned events. & Consumption, version changes and two visibility observations.\\
 Integrated deployment & Single-host standalone cluster and single-node Kubernetes fixture; separate batch/stream reservations. & Integration and bounded state/fault checks; no physical scale-out experiment.\\
 \bottomrule
-\end{longtable}
-\endgroup
+\end{tabular}
+\end{table}
 
-The batch results are historical measurements of the specified workload. The current integrated profile reserves four batch cores, two 2,304 MiB executors and a 1,536 MiB driver; streaming reserves two cores with 768 MiB executors. These current allocations are not substituted for the older benchmark's resource budget.
+The batch results are historical measurements of the specified workload. The current full-batch profile reserves four batch cores, two 1,536 MiB executors and a 1,280 MiB driver; streaming reserves two cores with 768 MiB executors. The live engine experiment uses a separate two-core job reservation alongside streaming; the four-core full-batch allocation is not a simultaneous live-demo entitlement. These current allocations are not substituted for the older benchmark's resource budget.
 
 ## Correctness gates and measurement
 
@@ -489,7 +569,7 @@ Offline hybrid sensitivity compares five weight settings using a prior-only glob
 
 A warm-up establishes the initial watermark and serving version. Each intervention captures a baseline so initialization records are excluded from its claimed effect.
 
-The data-quality wave requests 600 base records and injects 60 duplicate copies, yielding 660 broker records. The cancellation wave pairs matching business identities and logical timestamps. Overload requests 12,000 base records with 240 duplicate copies, yielding 12,240 sends at a planned 2,000 base records/s. Confirmed acknowledgements and observed wire rate are distinct measurements.
+The data-quality wave requests 600 base records and injects 60 duplicate copies, yielding 660 broker records. The 400-record cancellation wave contains 199 purchase/cancellation pairs, one progress marker and one invalid action. The pairs share business keys and logical timestamps; the marker and invalid record are accounted for separately. Overload requests 12,000 base records with 240 duplicate copies, yielding 12,240 sends at a planned 2,000 base records/s. Confirmed acknowledgements and observed wire rate are distinct measurements.
 
 Recovery seeds 20 unique identities, then buffers 20 replays and 500 new identities while the stream is stopped: 540 sends and 520 unique identities across both phases. Success requires the original query, partition fences and expected aggregate replay count. State eviction and finalized output are independent observations.
 
@@ -512,7 +592,7 @@ Figures \ref{fig:concentration} and \ref{fig:pairs} show different concentration
 \label{fig:joinresults}
 \end{figure}
 
-Sort-merge took 17.582 seconds versus 2.304 seconds for broadcast-hash, a median ratio of 7.63. The result supports reducing movement when a small dimension can be replicated safely.
+Figure \ref{fig:joinresults} reports the matched-output comparison. Sort-merge took 17.582 seconds versus 2.304 seconds for broadcast-hash, a median ratio of 7.63. The result supports reducing movement when a small dimension can be replicated safely.
 
 \begin{figure}
 \centering
@@ -521,7 +601,7 @@ Sort-merge took 17.582 seconds versus 2.304 seconds for broadcast-hash, a median
 \label{fig:pruning}
 \end{figure}
 
-The date-expression predicate took 1.667 seconds versus 0.075 seconds for the partition predicate, a ratio of 22.25. A separate full scan answers a different question and is excluded from this selective baseline.
+Figure \ref{fig:pruning} compares equivalent selective reads. The date-expression predicate took 1.667 seconds versus 0.075 seconds for the partition predicate, a ratio of 22.25. A separate full scan answers a different question and is excluded from this selective baseline.
 
 ## Cache amortization
 
@@ -534,7 +614,17 @@ The uncached use was 2.1103 seconds. Materialization plus the first result took 
 \label{fig:cache}
 \end{figure}
 
-The smallest integer reuse count at which caching pays in this model is two. The conclusion assumes the result remains reusable without eviction or unrelated contention.
+Figure \ref{fig:cache} applies the measured components to repeated use. The smallest integer reuse count at which caching pays in this model is two. The conclusion assumes the result remains reusable without eviction or unrelated contention.
+
+### Interpretation of the execution results
+
+The join and selective-read comparisons alter physical execution while preserving an analytical result. Their ratios cannot be multiplied to estimate an end-to-end pipeline improvement: the measured operations have different baselines and may contribute different shares of total time. If an optimized operation accounts for fraction \(f\) of a pipeline and improves by factor \(s\), the idealized total speedup is
+\[
+ \frac{1}{(1-f)+f/s}.
+\]
+The remaining work bounds the gain even when the local ratio is large. This is why the report presents each operation with its invariant and budget instead of a single combined acceleration claim.
+
+The cache model is similarly conditional. With measured \(U=2.1103\), \(B=2.1756\) and \(R=0.0881\) seconds, reuse is beneficial when \(n>(B-R)/(U-R)\), yielding two as the first integer use count. Contention, eviction, changed inputs or an expensive materialization can shift that threshold. The engineering decision is to persist a relation whose consumers and lifetime are known, then release it, rather than to cache every intermediate.
 
 ## Recommendation baselines
 
@@ -545,7 +635,7 @@ The smallest integer reuse count at which caching pays in this model is two. The
 \label{fig:baselines}
 \end{figure}
 
-NDCG@10 is 0.09788 for popularity, 0.13710 for ALS and 0.38676 for personal frequency. ALS improves on popularity by about 40.1% and expands coverage from 10 to 2,382 products. Personal frequency covers 34,881 products across users and is substantially stronger overall.
+Figure \ref{fig:baselines} places ranking quality beside catalog coverage. NDCG@10 is 0.09788 for popularity, 0.13710 for ALS and 0.38676 for personal frequency. ALS improves on popularity by about 40.1% and expands coverage from 10 to 2,382 products. Personal frequency covers 34,881 products across users and is substantially stronger overall.
 
 The result is consistent with repeat-heavy groceries. High population-wide catalog coverage does not establish individual discovery: different households can repeatedly buy different products. These baselines motivate repeat features alongside collaborative and graph candidates. They do not establish an unmeasured gain from the unified ranker.
 
@@ -622,9 +712,11 @@ Measured batch comparisons show substantial gains from changing execution while 
 
 Let \(m=|O_{u,p}|\), \(a=n_u-\max O_{u,p}\), and \(g=(\max O_{u,p}-\min O_{u,p})/(m-1)\) for repeated purchases. Table \ref{tab:features} defines the fitted vector.
 
-\begingroup\small
-\begin{longtable}{@{}p{0.25\linewidth}p{0.69\linewidth}@{}}
-\caption{Feature definitions and interpretation.}\label{tab:features}\\
+\begin{table}[H]
+\centering
+\small
+\caption{Feature definitions and interpretation.}\label{tab:features}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.69\linewidth}@{}}
 \toprule
 \textbf{Feature} & \textbf{Definition}\\
 \midrule
@@ -639,8 +731,8 @@ Item prior & \(0.6\) times reorder rate plus \(0.4\) times normalized log purcha
 Average basket size & Purchases divided by distinct observed orders.\\
 User reorder ratio & Mean historical reorder indicator for that user.\\
 \bottomrule
-\end{longtable}
-\endgroup
+\end{tabular}
+\end{table}
 
 Missing candidate-specific signals use defined zero values. Feature order, centering and standard-deviation scaling are preserved with the classifier. Coefficient magnitudes depend on this representation and are descriptive rather than causal.
 
@@ -648,9 +740,11 @@ Missing candidate-specific signals use defined zero values. Feature order, cente
 
 Table \ref{tab:parameters} identifies the integrated workload. The values are declared experimental choices rather than globally optimal settings.
 
-\begingroup\small
-\begin{longtable}{@{}p{0.25\linewidth}p{0.23\linewidth}p{0.44\linewidth}@{}}
-\caption{Principal model and live-execution parameters.}\label{tab:parameters}\\
+\begin{table}[H]
+\centering
+\small
+\caption{Principal model and live-execution parameters.}\label{tab:parameters}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}p{0.44\linewidth}@{}}
 \toprule
 \textbf{Component} & \textbf{Value} & \textbf{Purpose}\\
 \midrule
@@ -669,8 +763,8 @@ Watermark & 30 s & Late-data and retirement policy.\\
 Input admission & 3,000 offsets / 5 s & Nominal per-trigger cap.\\
 Iceberg maintenance & Minimum 2 files; retain 5 snapshots & File and snapshot management.\\
 \bottomrule
-\end{longtable}
-\endgroup
+\end{tabular}
+\end{table}
 
 The five offline sensitivity settings are model-only \((1,0,0)\), model/graph \((0.7,0.3,0)\), default \((0.5,0.2,0.3)\), trend-weighted \((0.2,0.2,0.6)\), and trend-only \((0,0,1)\). Their demand input is the prior-frequency proxy.
 
@@ -679,7 +773,7 @@ The five offline sensitivity settings are model-only \((1,0,0)\), model/graph \(
 Table \ref{tab:choices} groups smaller decisions by computational obligation. It supplements the mechanisms in the main text.
 
 \begingroup\small
-\begin{longtable}{@{}p{0.25\linewidth}p{0.35\linewidth}p{0.32\linewidth}@{}}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.35\linewidth}>{\raggedright\arraybackslash}p{0.32\linewidth}@{}}
 \caption{Engineering choices and tradeoffs.}\label{tab:choices}\\
 \toprule
 \textbf{Obligation} & \textbf{Adopted choice} & \textbf{Tradeoff or scope}\\

@@ -33,3 +33,6 @@ derby.log
 /output/pdf/*.snm
 /output/pdf/*.vrb
 /output/pdf/*.synctex.gz
+
+/output/pdf/*.bbl
+/output/pdf/*.blg

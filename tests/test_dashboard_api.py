@@ -1068,7 +1068,8 @@ def test_live_serving_does_not_classify_missing_batch_sources_as_a_cold_shopper(
     ("1970-01-01T00:00:00Z", "watermark_not_ready"),
     ("2099-01-01T00:00:00Z", "event_clock_conflict"),
 ])
-def test_late_scenario_requires_a_usable_watermark_before_kafka_send(monkeypatch, watermark, code):
+@pytest.mark.parametrize("scenario", ["out_of_order_late", "feed_replay", "cancellation_undo"])
+def test_temporal_scenario_requires_a_usable_watermark_before_kafka_send(monkeypatch, watermark, code, scenario):
     from dataclasses import replace
     from unittest.mock import Mock
     import kafka
@@ -1080,7 +1081,7 @@ def test_late_scenario_requires_a_usable_watermark_before_kafka_send(monkeypatch
         {"_id": NAMESPACE, "event_time_watermark": watermark},
     ], "streaming_metrics")
     with TestClient(create_app(replace(_config(), kafka_bootstrap_servers="broker:9092"), database=db)) as client:
-        response = client.post("/api/v1/stream/trigger", json={"scenario": "out_of_order_late", "count": 50})
+        response = client.post("/api/v1/stream/trigger", json={"scenario": scenario, "count": 50})
     assert response.status_code == 409
     assert response.json()["error"]["code"] == code
     producer.assert_not_called()

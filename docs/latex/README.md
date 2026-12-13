@@ -4,7 +4,7 @@ The two Markdown manuscripts are the editing source. Pandoc exports native LaTeX
 
 ## Deliverables
 
-- [Audience deck](../../output/pdf/presentation.pdf): visual argument with three backup slides. Speaker notes remain in the Beamer source.
+- [Audience deck](../../output/pdf/presentation.pdf): visual argument with supporting backup slides. Speaker notes remain in the Beamer source.
 - [Printed report](../../output/pdf/report.pdf): full explanation, definitions, experiment controls, limitations and optimization ledger.
 - [Beamer source](presentation.tex) and [report source](report.tex): generated exports; edit the Markdown then rebuild to avoid drift.
 
@@ -31,7 +31,7 @@ From the repository root:
 python scripts/docs/build_documents.py
 ```
 
-If Pandoc is not on PATH, pass `--pandoc /path/to/pandoc` or set `PANDOC`. The script generates charts, exports LaTeX and compiles each document twice for the table of contents and references. It uses the compact retained receipts, so the full dataset is not required to rebuild the PDFs.
+If Pandoc is not on PATH, pass `--pandoc /path/to/pandoc` or set `PANDOC`. The script generates charts, exports LaTeX and runs BibTeX for academic citations and compiles each document with three LaTeX passes for the table of contents and cross-references. It uses the compact retained receipts, so the full dataset is not required to rebuild the PDFs.
 
 To explicitly refresh the descriptive dataset figures from the six existing cleaned Parquet files:
 
@@ -42,4 +42,4 @@ python scripts/docs/build_documents.py
 
 This is an offline profile of all prior interactions, not a distributed performance benchmark. It validates order-product uniqueness and prior basket counts, then retains input hashes, the analysis hash and compact aggregate distributions in `docs/assets/dataset-profile.json`. The bounded uniqueness scan requires facts ordered by order ID and fails explicitly if that condition is absent. No source files are changed and no dataset download is attempted.
 
-The build reads the October batch and C8B receipts as historical evidence. Do not relabel those measurements as the latest source or Kubernetes runtime. The original receipts remain untouched. Before submission, add required institutional/team front matter and attach any recovered original Kubernetes receipt. The report cross-checks the assignment in Appendix D and uses the required four-part lesson format with all eleven lesson categories. The proposal remains a marked historical reference.
+The build reads the October batch and C8B receipts as historical evidence. Do not relabel those measurements as the latest source or Kubernetes runtime. The original receipts remain untouched. Institutional/team front matter can be updated before submission. Preserve the distinction between team-reported Kubernetes acceptance and quantitative retained measurements. The report develops the methods, experiments and eleven engineering lessons, followed by feature definitions, principal parameters and detailed engineering choices. The proposal remains a marked historical reference.

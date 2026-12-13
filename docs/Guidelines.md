@@ -1,4 +1,4 @@
-> **Reference only.** This is the upstream assignment brief. It describes course requirements, not the verified status of this repository. See [README.md](../README.md) for current operations and [ReportFlow.md](ReportFlow.md) for the evidence and requirement audit.
+> **Reference only.** This is the upstream assignment brief. It describes course requirements, not the verified status of this repository. See [README.md](../README.md) for current operations and [ReportFlow.md](ReportFlow.md) for the academic account of the design and evidence.
 
 # Guidelines for Milestone Project
 

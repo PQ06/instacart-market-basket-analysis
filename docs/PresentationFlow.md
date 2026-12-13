@@ -8,20 +8,24 @@ aspectratio: 169
 fontsize: 10pt
 ---
 
-## History and demand change on different clocks
 
+## Personal recommendations need recent demand
+
+\phase{Problem and design}
 \begin{center}
 \diagram{two-clocks}
 \end{center}
 
-**Question:** How can a small recommendation remain personal, fresh and reproducible?
+**Question:** How can a Top-20 list reflect household habits and changing demand?
 
 ::: notes
 A household has stable habits, but demand changes during the day. The recommendation needs both. We use this application to study three systems questions: how much work we create, what state must survive, and which result a request can safely read.
 :::
 
-## The grain determines what a row means
 
+## Data grain and prediction target
+
+\phase{Problem and design}
 \begin{center}
 \diagram{data-contract}
 \end{center}
@@ -32,8 +36,10 @@ A household has stable habits, but demand changes during the day. The recommenda
 One row is a product in an order, not a user. The order gives us ownership and sequence; the product gives us catalog metadata. We preserve that grain through joins and distinguish historical inputs from later labels. There are 206,209 historical users, but 131,209 have an official labeled target.
 :::
 
-## Repeat behavior and a long tail shape the task
 
+## Grocery purchases repeat and concentrate
+
+\phase{Problem and design}
 \begin{center}
 \includegraphics[width=.90\linewidth,height=.58\textheight,keepaspectratio]{latex/figures/product-concentration.pdf}
 \end{center}
@@ -46,27 +52,27 @@ One row is a product in an order, not a user. The order gives us ownership and s
 The long tail and repeated household purchases point to complementary signals. Personal frequency captures habits; global popularity concentrates on a small catalog slice. Collaborative and graph methods contribute candidates, but their complexity does not make them automatically better.
 :::
 
-## Recency and frequency describe different behavior
 
+## Lambda architecture for two update rates
+
+\phase{Problem and design}
 \begin{center}
-\includegraphics[width=\linewidth,height=.60\textheight,keepaspectratio]{latex/figures/recency.pdf}
+\diagram{architecture}
 \end{center}
 
-A appears more often; **B has the larger recency score**.
-
-\sources{Illustrative history ending at order 10. Half-life: five orders.}
-
 ::: notes
-A occurs three times and B twice, but B's purchases are recent. The recency sum therefore favors B. We retain frequency separately rather than asking one feature to represent every aspect of the history. The report defines cycle alignment, streak and the remaining features.
+The components follow the obligations we have already seen. Distributed history supports batch work. Kafka preserves replayable input. Spark manages event-time computation and checkpoints. Iceberg versions table state; MongoDB publishes complete serving generations. Requests combine the two clocks through bounded live computation.
 :::
 
-## Retrieval bounds the detailed ranking relation
 
+## Retrieval reduces the ranking workload
+
+\phase{Bounded batch computation}
 \begin{center}
 \diagram{candidates}
 \end{center}
 
-**At most 18.56 million feature pairs**, compared with 10.25 billion possible pairs.
+**10.25 billion possible pairs become at most 18.56 million ranking pairs.**
 
 \sources{Derived bounds for 206,209 users and 49,688 products. The Cartesian alternative is not executed.}
 
@@ -74,32 +80,26 @@ A occurs three times and B twice, but B's purchases are recent. The recency sum 
 We combine history, ALS, graph and popularity candidates before constructing detailed features. The union is at most ninety candidates per user, usually fewer after deduplication. This bounds the ranking relation; ALS still has its own internal cost. Candidate recall tells us what the second stage can possibly recover.
 :::
 
-## Every prediction has an information cutoff
 
+## Chronological training and evaluation
+
+\phase{Bounded batch computation}
 \begin{center}
 \diagram{temporal-split}
 \end{center}
 
-**Labels cannot enter their own feature history.**
+**Binary target:** bought in the held-out basket = 1, absent = 0.
+
+Fitting: at most 15,000 users. Inference: 206,209 users.
 
 ::: notes
 For internal learning, we hide the last eligible prior basket. For final evaluation, all prior baskets become permitted history and the official train basket remains the target. We also hold out users inside the learning cohort to validate classifier fitting. These are different protections.
 :::
 
-## Training combines permitted signals and a binary target
 
-\begin{center}
-\diagram{training}
-\end{center}
+## Batch inference and online scoring
 
-**Fitting: up to 15,000 users. Validation: disjoint users.**
-
-::: notes
-The label is one when a retrieved product appears in the held-out basket and zero when it does not. We fit scaling and logistic regression together, validate, and then refit on the capped cohort. This is candidate-conditioned ranking; calibrated purchase probabilities have not been demonstrated.
-:::
-
-## Batch inference and request scoring have different scopes
-
+\phase{Bounded batch computation}
 \begin{center}
 \diagram{inference}
 \end{center}
@@ -110,131 +110,33 @@ The label is one when a retrieved product appears in the held-out basket and zer
 The batch pipeline scores historical candidates and publishes personal Top-20 lists. A request reads published personal and trend lists, checks their source versions and computes the hybrid answer. It does not run Spark learning again. This distinction keeps the request path small and its sources explicit.
 :::
 
-## Graph expansion occurs before weak edges disappear
 
+## Basket size drives quadratic graph work
+
+\phase{Bounded batch computation}
 \begin{center}
 \diagram{graph-cost}
 \end{center}
 
-$$
-k=10:\ 45\text{ pairs}\qquad k=100:\ 4,950\text{ pairs}
-$$
+**32.4 million item facts imply 238.4 million raw pair occurrences.**
 
-\sources{Full prior baskets imply 238.4 million raw pair occurrences before edge aggregation; derived cardinality, not runtime.}
+\sources{Derived from all prior baskets, before edge aggregation. Pair occurrences measure intermediate exposure, not runtime.}
 
 ::: notes
 Candidate retrieval does not solve this earlier expansion. Large baskets generate quadratically more pairs before we can aggregate and filter edges. We partition deliberately and materialize the graph stages before iterative work. The report's basket-size analysis shows where these occurrences concentrate.
 :::
 
-## Small dimensions change how facts move
 
-\begin{center}
-\diagram{join-plan}
-\end{center}
+## Broadcasting cuts join time by 7.63 times
 
-**Compare equal answers before comparing elapsed time.**
-
-::: notes
-A sort-merge plan can redistribute and sort the fact relation. A broadcast plan replicates a small projected dimension and probes locally. The useful question is whether the dimension fits and whether the physical plan actually changed. Later results compare the same aggregate.
-:::
-
-## Arrival order and event time can disagree
-
-\begin{center}
-\diagram{watermark}
-\end{center}
-
-**Acknowledged, processed and finalized are different observations.**
-
-::: notes
-A late arrival is judged against event-time progress. Waiting on the wall clock alone cannot advance the watermark. This is why the live demonstration first establishes a usable watermark and why a successful producer request cannot stand in for a finalized window.
-:::
-
-## Equal totals can conceal different recent demand
-
-\begin{center}
-\includegraphics[width=\linewidth,height=.62\textheight,keepaspectratio]{latex/figures/demand-patterns.pdf}
-\end{center}
-
-**One windowed state supplies long volume and a short recent tail.**
-
-\sources{Illustration: long horizon 120 s, short horizon 30 s. Raw concentration values follow the stated scoring formula.}
-
-::: notes
-Both products have twenty events over the long horizon. One concentrates ten in the recent tail; the other has only two. We combine normalized concentration and volume. A single stateful aggregation supplies both counts, avoiding synchronization between two independent windows.
-:::
-
-## Admission and state retirement solve different pressures
-
-\begin{center}
-\diagram{backpressure}
-\end{center}
-
-::: notes
-The burst deliberately exceeds the nominal admission rate. Kafka retains the backlog; Spark catches up after production stops. RocksDB manages state, while watermark progress allows retirement. We observe lag drainage and state removal independently. Neither a producer's target rate nor a drained queue proves sustained capacity.
-:::
-
-## Recovery is specific to the state owner
-
-\begin{center}
-\diagram{recovery}
-\end{center}
-
-::: notes
-Kubernetes restores a process and mounts storage. Spark checkpoints preserve compatible query offsets and state. Serving publication protects what readers see. Our checkpoint experiment fences input, replays identities and verifies the original query and expected suppression count. These layers require different evidence.
-:::
-
-## A complete generation becomes visible as a unit
-
-\begin{center}
-\diagram{publication}
-\end{center}
-
-**Build, validate, then promote the active pointer.**
-
-::: notes
-The serving boundary is completeness. We prepare a generation, validate compatible sources and expose it through a guarded pointer change. Older generations remain immutable. This protects a coherent read while the next result is being prepared, without pretending that all storage systems share one transaction.
-:::
-
-## Global freshness and personal adaptation are different
-
-\begin{center}
-\diagram{user-freshness}
-\end{center}
-
-::: notes
-A cold user has no published personal list and uses trends with effective weights zero, zero, one. A warm user combines the frozen batch generation with fresh demand. Live purchases do not automatically enter training history. That integration and a new batch generation are required for personal adaptation.
-:::
-
-## The architecture now has a reason to exist
-
-\begin{center}
-\diagram{architecture}
-\end{center}
-
-::: notes
-The components follow the obligations we have already seen. Distributed history supports batch work. Kafka preserves replayable input. Spark manages event-time computation and checkpoints. Iceberg versions table state; MongoDB publishes complete serving generations. Requests combine the two clocks through bounded live computation.
-:::
-
-## Kubernetes integrates deployment within one host
-
-\begin{center}
-\diagram{kubernetes}
-\end{center}
-
-\sources{Spark Standalone inside Kubernetes. Persistent data and checkpoints; namespace network policies. One host is the physical scaling boundary.}
-
-::: notes
-The six jobs run sequentially on the same host. We exercise service discovery, resource limits, persistent volumes, network isolation and teardown. The team completed fixture acceptance. Adding pods here would still share four physical cores, so we do not present it as a horizontal speedup benchmark.
-:::
-
-## Broadcasting reduced the controlled join workload
-
+\phase{Bounded batch computation}
 \begin{center}
 \includegraphics[width=\linewidth,height=.59\textheight,keepaspectratio]{latex/figures/joins.pdf}
 \end{center}
 
-**Same aggregate: 17.582 s to 2.304 s (7.63x).**
+**Small dimension replicated. Large fact shuffle avoided.**
+
+Same department aggregate: 17.582 s versus 2.304 s.
 
 \sources{Historical full-data Parquet experiment. One warm-up, three measured repetitions; medians. Spark 3.5.5; two cores; one 1 GiB executor.}
 
@@ -242,13 +144,17 @@ The six jobs run sequentially on the same host. We exercise service discovery, r
 The output is reconciled first. The broadcast alternative avoids movement and sorting that the sort-merge plan requires for this workload. The result is tied to a small dimension and the recorded allocation; it is not an end-to-end speedup of the complete recommendation pipeline.
 :::
 
-## A partition predicate exposed selective file reads
 
+## Partition pruning cuts selective reads by 22.25 times
+
+\phase{Bounded batch computation}
 \begin{center}
 \includegraphics[width=\linewidth,height=.59\textheight,keepaspectratio]{latex/figures/pruning.pdf}
 \end{center}
 
-**Same 177,739 rows: 1.667 s to 0.075 s (22.25x).**
+**The predicate exposes the daily partition field.**
+
+Same 177,739 rows: 1.667 s versus 0.075 s.
 
 \sources{Equivalent seven-day selections in the same controlled Parquet study; medians of three repetitions.}
 
@@ -256,8 +162,10 @@ The output is reconciled first. The broadcast alternative avoids movement and so
 Both predicates answer the same question. The explicit partition field enables selective file choice. A full scan would have a different output scope and would be an invalid baseline for this ratio. Current Iceberg queries have a separate table and resource context.
 :::
 
-## Caching pays only after its setup cost
 
+## Cache reuse must repay materialization
+
+\phase{Bounded batch computation}
 \begin{center}
 \includegraphics[width=\linewidth,height=.56\textheight,keepaspectratio]{latex/figures/cache.pdf}
 \end{center}
@@ -274,8 +182,10 @@ $$
 The first cached result is slightly more expensive than recomputation. Later uses are cheap. We therefore compare total cost, include materialization and explicitly release the result after its final consumer. These curves are derived, not independently measured at every plotted point.
 :::
 
-## Repeat behavior sets a demanding baseline
 
+## Personal frequency is the strongest measured baseline
+
+\phase{Bounded batch computation}
 \begin{center}
 \includegraphics[width=\linewidth,height=.59\textheight,keepaspectratio]{latex/figures/baselines.pdf}
 \end{center}
@@ -288,8 +198,90 @@ The first cached result is slightly more expensive than recomputation. Later use
 Personal frequency is strong because groceries repeat. ALS still improves on popularity by about forty percent in NDCG and reaches many more catalog items. Coverage across users is not the same as discovery for one user. These results motivate complementary signals but do not prove that the unified ranker beats frequency.
 :::
 
-## A controlled stream changed the visible generation
 
+## Event time determines window completion
+
+\phase{Correctness and serving}
+\begin{center}
+\diagram{watermark}
+\end{center}
+
+**Acknowledged, processed and finalized are different observations.**
+
+::: notes
+A late arrival is judged against event-time progress. Waiting on the wall clock alone cannot advance the watermark. This is why the live demonstration first establishes a usable watermark and why a successful producer request cannot stand in for a finalized window.
+:::
+
+
+## Recent concentration distinguishes equal totals
+
+\phase{Correctness and serving}
+\begin{center}
+\includegraphics[width=\linewidth,height=.62\textheight,keepaspectratio]{latex/figures/demand-patterns.pdf}
+\end{center}
+
+**One windowed state supplies long volume and a short recent tail.**
+
+\sources{Illustration: long horizon 120 s, short horizon 30 s. Raw concentration values follow the stated scoring formula.}
+
+::: notes
+Both products have twenty events over the long horizon. One concentrates ten in the recent tail; the other has only two. We combine normalized concentration and volume. A single stateful aggregation supplies both counts, avoiding synchronization between two independent windows.
+:::
+
+
+## Backlog and retained state need different controls
+
+\phase{Correctness and serving}
+\begin{center}
+\diagram{backpressure}
+\end{center}
+
+::: notes
+The burst deliberately exceeds the nominal admission rate. Kafka retains the backlog; Spark catches up after production stops. RocksDB manages state, while watermark progress allows retirement. We observe lag drainage and state removal independently. Neither a producer's target rate nor a drained queue proves sustained capacity.
+:::
+
+
+## Recovery depends on which state must survive
+
+\phase{Correctness and serving}
+\begin{center}
+\diagram{recovery}
+\end{center}
+
+::: notes
+Kubernetes restores a process and mounts storage. Spark checkpoints preserve compatible query offsets and state. Serving publication protects what readers see. Our checkpoint experiment fences input, replays identities and verifies the original query and expected suppression count. These layers require different evidence.
+:::
+
+
+## Serving publishes complete generations
+
+\phase{Correctness and serving}
+\begin{center}
+\diagram{publication}
+\end{center}
+
+**Build, validate, then promote the active pointer.**
+
+::: notes
+The serving boundary is completeness. We prepare a generation, validate compatible sources and expose it through a guarded pointer change. Older generations remain immutable. This protects a coherent read while the next result is being prepared, without pretending that all storage systems share one transaction.
+:::
+
+
+## Fresh demand reaches warm and cold users
+
+\phase{Correctness and serving}
+\begin{center}
+\diagram{user-freshness}
+\end{center}
+
+::: notes
+A cold user has no published personal list and uses trends with effective weights zero, zero, one. A warm user combines the frozen batch generation with fresh demand. Live purchases do not automatically enter training history. That integration and a new batch generation are required for personal adaptation.
+:::
+
+
+## Controlled publication preserved result identity
+
+\phase{Correctness and serving}
 \begin{center}
 \diagram{observed-publication}
 \end{center}
@@ -302,8 +294,10 @@ Personal frequency is strong because groceries repeat. ALS still improves on pop
 The active product and serving generation changed. The previous generation remained intact, and repeating the same publication preserved its identity. This gives direct evidence about visibility and idempotent publication. It is separate from checkpoint restart and throughput capacity.
 :::
 
-## Demo A: one computation, sequential engines
 
+## Demo A: equal answers before engine comparison
+
+\phase{Live demonstration}
 \begin{center}
 \diagram{engine-demo}
 \end{center}
@@ -314,54 +308,126 @@ The active product and serving generation changed. The previous generation remai
 We identify the input and aggregation, then run the engines sequentially under the displayed resource budget. We reconcile the answer before interpreting time or memory. Spark includes driver and worker memory. A timeout is a result, not a hidden missing bar, and one demonstration cannot establish a universal winner.
 :::
 
-## Demo B: explicit identities and temporal expectations
 
+## Demo B: acceptance, correctness and finalization
+
+\phase{Live demonstration}
 \begin{center}
 \diagram{quality-demo}
 \end{center}
 
-**An ACK count is checked against processing and window progress.**
+**Matched purchase/cancel pairs contribute zero when accepted in the same windows.**
 
 ::: notes
 The quality wave contains six hundred base records plus sixty duplicate copies. We distinguish schema rejection, duplicate suppression and records behind the active watermark. The purchase/cancel wave uses distinct action identities and matched business keys and timestamps. Its signed contribution is separate from the time at which a window becomes visible.
 :::
 
-## Demo B: backlog and continuity need separate checks
 
+## Demo B: overload and checkpoint continuity
+
+\phase{Live demonstration}
 \begin{center}
 \diagram{load-recovery-demo}
 \end{center}
+
+**Observe:** backlog drains, expired state is removed, and replay preserves query identity.
 
 ::: notes
 The overload wave produces twelve thousand base records plus two hundred and forty duplicate copies. We watch backlog and state removals independently. Recovery is a separate intervention: twenty seeds, twenty replays and five hundred new identities. The original query and expected replay suppression are the continuity checks.
 :::
 
-## Demo C: attribute freshness to a new trend generation
 
+## Demo C: freshness with a fixed personal model
+
+\phase{Live demonstration}
 \begin{center}
 \diagram{freshness-demo}
 \end{center}
 
-**Hold the user, model and graph fixed. Observe the finalized trend identity.**
+**Compare source identity and scores before interpreting a ranking change.**
 
 ::: notes
 We capture the sources, add a thousand product events from the generated cohort and request the same user again after finalization. A changed trend generation gives us an attributable fresh input. The ranking may stay the same; we report the observed scores and order. A cold user demonstrates global trends, not new personal learning.
 :::
 
-## Three decisions connect the pipeline
 
-1. **Bound work where it expands:** candidates, joins, graph pairs and retained state.
-2. **Verify the state that survives:** input fences, checkpoint identity and replay semantics.
-3. **Expose complete answers:** compatible generations with an attributable freshness boundary.
+## Engineering conclusions
 
-**The recommendation makes the engineering obligations observable.**
+\phase{Conclusions}
+| Engineering decision | Evidence and implication |
+|---|---|
+| Bound expansion before scoring | At most 90 candidates per user; graph pairs still grow quadratically with basket size |
+| Reduce unnecessary movement | Equal-result join and selective-read experiments improve by 7.63 and 22.25 times |
+| Preserve meaning across updates | Replay uses explicit identities; requests select complete, compatible generations |
+
+**Performance depends on data shape and state ownership as well as compute resources.**
 
 ::: notes
 These are the conclusions of the three questions we began with. The project is valuable because the workload makes movement, expansion and state visible. The strongest evidence preserves the question being answered, names the resource budget and identifies the state boundary.
 :::
 
+
+## Backup: recency and purchase frequency
+
+\phase{Supporting detail}
+\begin{center}
+\includegraphics[width=\linewidth,height=.60\textheight,keepaspectratio]{latex/figures/recency.pdf}
+\end{center}
+
+A appears more often; **B has the larger recency score**.
+
+\sources{Illustrative history ending at order 10. Half-life: five orders.}
+
+::: notes
+A occurs three times and B twice, but B's purchases are recent. The recency sum therefore favors B. We retain frequency separately rather than asking one feature to represent every aspect of the history. The report defines cycle alignment, streak and the remaining features.
+:::
+
+
+## Backup: fitting the binary ranker
+
+\phase{Supporting detail}
+\begin{center}
+\diagram{training}
+\end{center}
+
+**Fitting: up to 15,000 users. Validation: disjoint users.**
+
+::: notes
+The label is one when a retrieved product appears in the held-out basket and zero when it does not. We fit scaling and logistic regression together, validate, and then refit on the capped cohort. This is candidate-conditioned ranking; calibrated purchase probabilities have not been demonstrated.
+:::
+
+
+## Backup: join execution strategies
+
+\phase{Supporting detail}
+\begin{center}
+\diagram{join-plan}
+\end{center}
+
+**Compare equal answers before comparing elapsed time.**
+
+::: notes
+A sort-merge plan can redistribute and sort the fact relation. A broadcast plan replicates a small projected dimension and probes locally. The useful question is whether the dimension fits and whether the physical plan actually changed. The measured comparison uses the same aggregate.
+:::
+
+
+## Backup: Kubernetes deployment topology
+
+\phase{Supporting detail}
+\begin{center}
+\diagram{kubernetes}
+\end{center}
+
+\sources{Spark Standalone inside Kubernetes. Persistent data and checkpoints; namespace network policies. One host is the physical scaling boundary.}
+
+::: notes
+The six jobs run sequentially on the same host. We exercise service discovery, resource limits, persistent volumes, network isolation and teardown. The team completed fixture acceptance. Adding pods here would still share four physical cores, so we do not present it as a horizontal speedup benchmark.
+:::
+
+
 ## Backup: large baskets dominate pair expansion
 
+\phase{Supporting detail}
 \begin{center}
 \includegraphics[width=\linewidth,height=.63\textheight,keepaspectratio]{latex/figures/basket-expansion.pdf}
 \end{center}
@@ -374,8 +440,10 @@ These are the conclusions of the three questions we began with. The project is v
 This supports the graph cost argument. A relatively small portion of baskets contributes a disproportionate share of pair generation. Filtering weak edges later cannot remove the work that already happened.
 :::
 
+
 ## Backup: the principal learning choices
 
+\phase{Supporting detail}
 | Component | Configuration | Reason |
 |---|---|---|
 | ALS | Rank 32; 10 iterations | Distributed collaborative candidates |
@@ -390,8 +458,10 @@ This supports the graph cost argument. A relatively small portion of baskets con
 These settings define the implemented workload. We did not perform a broad tuning search or claim global optimality. The fifteen-thousand-user cap concerns fitting; inference and final labeled evaluation use their separately stated populations.
 :::
 
+
 ## Backup: each mechanism establishes a different boundary
 
+\phase{Supporting detail}
 | Mechanism | Established observation | Scope |
 |---|---|---|
 | Broker ACK | Kafka accepted a record | Before query processing |
@@ -404,8 +474,10 @@ These settings define the implemented workload. We did not perform a broad tunin
 This table separates several meanings that are often compressed into exactly-once or recovery claims. The report describes the cross-system commit boundaries and the conditions under which replay converges.
 :::
 
+
 ## Selected references
 
+\phase{Supporting detail}
 \small
 
 - Hu, Koren and Volinsky (2008). *Collaborative Filtering for Implicit Feedback Datasets.*

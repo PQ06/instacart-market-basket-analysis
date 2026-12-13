@@ -1,11 +1,9 @@
-\begin{tikzpicture}[>=Stealth,font=\small]
-\node[box,text width=2.1cm] (h) at (0,0) {Earlier prior\\baskets};
-\node[box,text width=2.7cm] (s) at (4.1,0) {Training-only signals\\ALS, graph, item priors};
-\node[box,text width=3cm] (x) at (9,0) {Retrieve $\leq90$ candidates\\Ten features + label};
-\node[state,text width=2.9cm] (y) at (9,2.25) {Held-out prior basket\\$1$: bought; $0$: absent};
-\node[box,text width=3cm] (fit) at (9,-2.05) {Fit + user validation\\Scaling and classifier};
-\node[box,text width=4.5cm] (final) at (2.8,-2.05) {Refit on $\leq15{,}000$ users\\Persist the entire pipeline};
-\draw[flow] (h)--(s); \draw[flow] (s)--(x);
-\draw[flow,draw=orange] (y)--(x);
+\begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
+\node[box,text width=2.65cm] (h) at (0,0) {Permitted history\\ALS, graph, item priors};
+\node[box,text width=2.65cm] (x) at (4,0) {$\leq90$ candidates/user\\Ten features + label};
+\node[state,text width=3.2cm] (y) at (4,1.9) {Held-out prior basket\\$1$: bought; $0$: absent};
+\node[box,text width=2.65cm] (fit) at (8,0) {Fit scaling + classifier\\Validate on disjoint users};
+\node[box,text width=2.65cm] (final) at (12,0) {Refit on capped cohort\\Store fitted pipeline};
+\draw[flow] (h)--(x); \draw[flow,draw=orange] (y)--(x);
 \draw[flow] (x)--(fit); \draw[flow] (fit)--(final);
 \end{tikzpicture}

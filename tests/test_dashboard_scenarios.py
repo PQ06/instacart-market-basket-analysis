@@ -1,7 +1,7 @@
 """The cancellation protocol preserves exact counts and paired business identity."""
 
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -23,4 +23,6 @@ def test_cancellation_wave_has_exact_wire_count_and_balanced_target(count):
     for pair in pairs.values():
         assert {event["event_type"] for event in pair} == {"purchase", "cancel"}
         assert len({(event["user_id"], event["event_time_epoch_ms"]) for event in pair}) == 1
+        watermark = int((clock - timedelta(seconds=30)).timestamp() * 1000)
+        assert all(event["event_time_epoch_ms"] > watermark for event in pair)
     assert all(event["event_time_epoch_ms"] <= int(clock.timestamp() * 1000) for event in events)
