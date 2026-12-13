@@ -152,7 +152,7 @@ dashboard:
     target_events: 12000
     rate_ev_s: 2000
     chunk_size: 500
-    observation_seconds: 50
+    observation_seconds: 90
     poll_interval_seconds: 1.5
   serving:
     rush_events: 1000
@@ -163,7 +163,7 @@ dashboard:
     timeout_seconds: 180
     sample_interval_seconds: 0.25
     stream_pause_timeout_seconds: 30
-    spark_driver_memory: "384m"
+    spark_driver_memory: "512m"
     spark_executor_memory: "640m"
     spark_executor_cores: 2
     spark_total_cores: 2
