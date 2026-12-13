@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -13,7 +14,7 @@ import uuid
 
 from fastapi import FastAPI, Path as ApiPath, Query, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pymongo import MongoClient
 from src.common.runtime import REPOSITORY_ROOT, config_section, read_yaml_mapping
@@ -57,6 +58,7 @@ from .readers import (
     SnapshotNotReady,
     TrendSnapshotIndexUnavailable,
     catalog_name_lookup,
+    probe_live_serving,
     read_cluster_status,
     read_control_room_catalog,
     read_graph_neighbors,
@@ -87,6 +89,7 @@ from .schemas import (
     StreamTriggerResponse,
     OrdersDistributionResponse,
     RecommendationResponse,
+    ServingProbeResponse,
     StressWaveResponse,
     TrendResponse,
     CheckpointRecoveryResponse,
@@ -205,10 +208,16 @@ def create_app(
     )
     if _WEB_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_WEB_DIR)), name="control-room-static")
+    asset_version = hashlib.sha256(
+        (_WEB_DIR / "app.js").read_bytes() + (_WEB_DIR / "styles.css").read_bytes()
+    ).hexdigest()[:12]
 
     @app.get("/", include_in_schema=False)
-    def control_room_index() -> FileResponse:
-        return FileResponse(_WEB_DIR / "index.html", media_type="text/html; charset=utf-8")
+    def control_room_index() -> HTMLResponse:
+        return HTMLResponse(
+            (_WEB_DIR / "index.html").read_text(encoding="utf-8").replace("__ASSET_VERSION__", asset_version),
+            headers={"Cache-Control": "no-cache"},
+        )
 
     _EXCEPTION_HANDLERS: tuple[tuple[type[Exception], int, str, str], ...] = (
         (RequestValidationError, 422, "invalid_request", "Request parameters are invalid."),
@@ -578,10 +587,14 @@ def create_app(
         late_beyond = 0
         dup_count = 0
         poison_count = 0
+        target_pid_out: int | None = focus_product_id
+        paired_cancels = 0
         events: list[dict[str, Any]] = []
         batch_tag = uuid.uuid4().hex[:10]
         if scenario == "cancellation_undo":
             target_pid, target_aisle, target_dept = focus_tuple or catalog[0]
+            target_pid_out = target_pid
+            paired_cancels = (count - 2) // 2
             anchor_tuple = next((c for c in catalog if c[0] != target_pid), (target_pid, target_aisle, target_dept))
             events = cancellation_wave(
                 count, product=(target_pid, target_aisle, target_dept), anchor=anchor_tuple,
@@ -694,8 +707,13 @@ def create_app(
             )
             try:
                 pending = [producer.send(settings.kafka_topic, value=ev) for ev in events]
+                acknowledged_offsets: dict[str, int] = {}
                 for future in pending:
-                    future.get(timeout=8)
+                    metadata = future.get(timeout=8)
+                    partition = str(metadata.partition)
+                    acknowledged_offsets[partition] = max(
+                        acknowledged_offsets.get(partition, 0), metadata.offset + 1,
+                    )
             finally:
                 producer.close()
         except Exception:
@@ -710,12 +728,15 @@ def create_app(
             "scenario": scenario,
             "topic": settings.kafka_topic,
             "events_sent": len(events),
+            "acknowledged_offsets": acknowledged_offsets,
             "base_events": len(events) - dup_count,
             "late_events": late_within + late_beyond,
             "within_watermark_events": late_within,
             "beyond_watermark_events": late_beyond,
             "duplicate_events": dup_count,
             "poison_events": poison_count,
+            "target_product_id": target_pid_out,
+            "paired_cancel_events": paired_cancels,
             "dispatched_at": now_utc,
         }
         request.app.state.last_stream_trigger = dict(result)
@@ -802,6 +823,29 @@ def create_app(
             )
         except ValueError as exc:
             return _error(request, 422, "invalid_weights", str(exc))
+        result["observed_at"] = datetime.now(timezone.utc)
+        return result
+
+    @app.post(
+        "/api/v1/serving/probe",
+        response_model=ServingProbeResponse,
+        responses={422: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        tags=["control-room"],
+    )
+    def serving_latency_probe(
+        request: Request,
+        source_namespace: str | None = Query(None, min_length=1, max_length=256),
+    ) -> dict[str, Any] | JSONResponse:
+        settings: ApiConfig = request.app.state.api_config
+        namespace = source_namespace or settings.trend_source_namespaces[0]
+        if namespace not in settings.trend_source_namespaces:
+            return _error(request, 422, "invalid_namespace", "Trend source namespace is not configured.")
+        result = probe_live_serving(
+            request.app.state.database,
+            source_namespace=namespace,
+            application_root=settings.application_root,
+            max_time_ms=settings.max_time_ms,
+        )
         result["observed_at"] = datetime.now(timezone.utc)
         return result
 

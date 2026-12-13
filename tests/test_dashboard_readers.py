@@ -55,6 +55,29 @@ class Cursor:
         self.max_time = value
         return self
 
+    def explain(self):
+        stage = "IXSCAN" if self.hint_value else "COLLSCAN"
+        return {
+            "queryPlanner": {
+                "winningPlan": {
+                    "stage": "LIMIT",
+                    "inputStage": {
+                        "stage": "FETCH",
+                        "inputStage": {
+                            "stage": stage,
+                            **({"indexName": self.hint_value} if self.hint_value else {}),
+                        },
+                    },
+                }
+            },
+            "executionStats": {
+                "executionTimeMillis": 1,
+                "nReturned": len(self.rows),
+                "totalKeysExamined": len(self.rows),
+                "totalDocsExamined": len(self.rows),
+            },
+        }
+
     def __iter__(self):
         return iter(self.rows)
 

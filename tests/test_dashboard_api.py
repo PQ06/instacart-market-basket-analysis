@@ -340,7 +340,14 @@ def test_openapi_routes_and_no_wildcard_cors():
         health = client.get("/health")
         index = client.get("/")
     assert index.status_code == 200
-    assert "Instacart Big-Data Demo Console" in index.text
+    assert "Instacart Big-Data Control Room" in index.text
+    assert index.headers["cache-control"] == "no-cache"
+    from pathlib import Path
+    web = Path(__file__).resolve().parents[1] / "src/module4/dashboard/web"
+    version = hashlib.sha256((web / "app.js").read_bytes() + (web / "styles.css").read_bytes()).hexdigest()[:12]
+    assert f"/static/app.js?v={version}" in index.text
+    assert f"/static/styles.css?v={version}" in index.text
+    assert "__ASSET_VERSION__" not in index.text
     assert set(schema["paths"]) == {
         "/health",
         "/api/v1/recommendations/{user_id}",
@@ -356,6 +363,7 @@ def test_openapi_routes_and_no_wildcard_cors():
         "/api/v1/control-room/benchmarks",
         "/api/v1/graph/neighbors/{product_id}",
         "/api/v1/hybrid/serve/{user_id}",
+        "/api/v1/serving/probe",
         "/api/v1/control-plane",
         "/api/v1/cluster/status",
         "/api/v1/cluster/checkpoint-recovery",
@@ -367,7 +375,7 @@ def test_openapi_routes_and_no_wildcard_cors():
         "/api/v1/benchmark/engines",
     }
     for path, item in schema["paths"].items():
-        if path == "/api/v1/stream/trigger":
+        if path in {"/api/v1/stream/trigger", "/api/v1/serving/probe"}:
             assert set(item) == {"post"}
         elif path in {
             "/api/v1/benchmark/engines",
@@ -799,8 +807,11 @@ def test_stream_trigger_acknowledges_quality_wave_and_aligned_cancellations(monk
     sent_payloads = []
 
     class FakeFuture:
+        def __init__(self, offset):
+            self.offset = offset
+
         def get(self, timeout=None):
-            return None
+            return types.SimpleNamespace(partition=self.offset % 2, offset=self.offset)
 
     class FakeProducer:
         def __init__(self, **kwargs):
@@ -808,7 +819,7 @@ def test_stream_trigger_acknowledges_quality_wave_and_aligned_cancellations(monk
 
         def send(self, topic, value=None):
             sent_payloads.append((topic, value))
-            return FakeFuture()
+            return FakeFuture(len(sent_payloads) - 1)
 
         def flush(self, timeout=None):
             return None
@@ -844,12 +855,18 @@ def test_stream_trigger_acknowledges_quality_wave_and_aligned_cancellations(monk
         data = resp.json()
         assert data["scenario"] == scenario
         assert data["events_sent"] == len(sent_payloads)
+        assert data["acknowledged_offsets"] == {
+            str(partition): max(i for i in range(len(sent_payloads)) if i % 2 == partition) + 1
+            for partition in (0, 1)
+        }
         if scenario == "out_of_order_late":
             assert data["late_events"] > 0
             assert data["duplicate_events"] > 0
             assert data["poison_events"] == 3
         elif scenario == "cancellation_undo":
             assert data["events_sent"] == count
+            assert data["target_product_id"] == 501
+            assert data["paired_cancel_events"] == (count - 2) // 2
             purchases = {row["order_id"]: row for _, row in sent_payloads if row["event_type"] == "purchase"}
             cancellations = [row for _, row in sent_payloads if row["event_type"] == "cancel"]
             assert len(cancellations) == (count - 2) // 2
@@ -1085,3 +1102,96 @@ def test_temporal_scenario_requires_a_usable_watermark_before_kafka_send(monkeyp
     assert response.status_code == 409
     assert response.json()["error"]["code"] == code
     producer.assert_not_called()
+
+
+def test_serving_probe_reports_latency_and_verified_ixscan_plans():
+    now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+    trend_doc = build_document(
+        {
+            "window_start": now_utc - timedelta(seconds=120),
+            "window_end": now_utc - timedelta(seconds=5),
+            "items": [
+                {
+                    "product_id": 502,
+                    "purchase_count_30m": 40,
+                    "purchase_count_120m": 60,
+                    "trend_score": 1.0,
+                    "trend_rank": 1,
+                }
+            ],
+            "_row_count": 1,
+        },
+        source_namespace=NAMESPACE,
+        source_scope="probe_test",
+        top_k=20,
+        config_hash=hashlib.sha256(b"probe test").hexdigest(),
+        published_at=now_utc,
+        retention_seconds=0,
+    )
+    db = ALSDatabase(
+        recommendations=[
+            {"user_id": 71, "product_id": 501, "als_rank": 1, "als_score": 0.9, "ranker_model": "unified_logreg", "model_version": "als-v42", "run_id": "run-42"},
+            {"user_id": 72, "product_id": 502, "als_rank": 1, "als_score": 0.8, "ranker_model": "unified_logreg", "model_version": "als-v42", "run_id": "run-42"},
+        ],
+        products=[
+            {"_id": "graph-v42__501", "graph_version": "graph-v42", "run_id": "run-42", "product_id": 501, "product_name": "Banana", "department": "produce", "neighbor_count": 1, "weighted_degree": 42, "pagerank": 0.5, "top_neighbors": []},
+            {"_id": "graph-v42__502", "graph_version": "graph-v42", "run_id": "run-42", "product_id": 502, "product_name": "Whole Milk", "department": "dairy eggs", "neighbor_count": 1, "weighted_degree": 30, "pagerank": 0.9, "top_neighbors": []},
+        ],
+    )
+    db.collections["realtime_trending_windows"] = Collection([trend_doc], "realtime_trending_windows")
+    with TestClient(_app(db)) as client:
+        resp = client.post(f"/api/v1/serving/probe?source_namespace={NAMESPACE}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total_requests"] == 30
+    assert body["warm_count"] == 24
+    assert body["cold_count"] == 6
+    assert body["throughput_rps"] > 0
+    assert 0 <= body["p50_ms"] <= body["p95_ms"] <= body["max_ms"]
+    plans = {p["collection"]: p for p in body["explain_plans"]}
+    assert plans["user_recommendations"]["winning_stage"] == "IXSCAN"
+    assert plans["user_recommendations"]["index_name"] == "uq_model_user_rank"
+    assert plans["realtime_trending_windows"]["winning_stage"] == "IXSCAN"
+    assert plans["realtime_trending_windows"]["index_name"] == readers.TREND_SELECTION_INDEX_NAME
+
+
+def test_iceberg_metadata_parser_extracts_sizes_properties_and_snapshot_deltas():
+    import json
+    from src.module4.dashboard.lakehouse import _parse_iceberg_metadata_json
+
+    raw = json.dumps({
+        "current-snapshot-id": 2002,
+        "properties": {
+            "instacart.live_semantics": "terminal-order-line",
+            "instacart.kafka.next_offsets": '{"instacart-purchase-events":{"0":42}}',
+            "secret.ignored": "skip-me",
+        },
+        "snapshots": [
+            {
+                "snapshot-id": 2002,
+                "parent-snapshot-id": 2001,
+                "timestamp-ms": 1_760_000_000_000,
+                "summary": {
+                    "operation": "overwrite",
+                    "total-records": "400",
+                    "total-data-files": "1",
+                    "total-files-size": "16384",
+                    "added-records": "200",
+                    "deleted-records": "10",
+                    "added-data-files": "1",
+                    "deleted-data-files": "3",
+                },
+            }
+        ],
+    })
+    parsed = _parse_iceberg_metadata_json(raw, "lakehouse.instacart.live_events")
+    assert parsed["total_size_bytes"] == 16384
+    assert parsed["properties"] == {
+        "instacart.live_semantics": "terminal-order-line",
+        "instacart.kafka.next_offsets": '{"instacart-purchase-events":{"0":42}}',
+    }
+    snap = parsed["snapshots"][0]
+    assert snap["added_records"] == 200
+    assert snap["deleted_records"] == 10
+    assert snap["added_files"] == 1
+    assert snap["deleted_files"] == 3

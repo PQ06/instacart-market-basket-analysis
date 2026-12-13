@@ -174,6 +174,8 @@ def sync_kafka_to_iceberg(
     settings = load_iceberg_streaming_settings()
     target = table_fqn or settings["table_fqn"]
     ensure_live_events_table(spark, target)
+    before_snaps = read_iceberg_snapshots(spark, target, limit=1)
+    before_snapshot_id = int(before_snaps[0]["snapshot_id"]) if before_snaps else None
 
     prior_offsets = _read_stored_next_offsets(spark, target, config.topic) if starting_offsets is None else {}
     begin, broker_end = kafka_offset_bounds(config.bootstrap_servers, config.topic)
@@ -247,6 +249,27 @@ def sync_kafka_to_iceberg(
 
     snapshots = read_iceberg_snapshots(spark, target, limit=10)
     total_records, total_files = _snapshot_metrics(snapshots)
+    after_snapshot_id = int(snapshots[0]["snapshot_id"]) if snapshots else None
+
+    def _event_type_counts(snap_id: int | None) -> dict[str, int]:
+        counts_map = {"purchase": 0, "cancel": 0}
+        if snap_id is None:
+            return counts_map
+        rows = spark.sql(
+            f"SELECT event_type, COUNT(*) AS cnt FROM {target} VERSION AS OF {snap_id} GROUP BY event_type"
+        ).collect()
+        for row in rows:
+            key = str(row["event_type"] or "")
+            if key:
+                counts_map[key] = int(row["cnt"] or 0)
+        return counts_map
+
+    before_counts = _event_type_counts(before_snapshot_id)
+    after_counts = (
+        dict(before_counts)
+        if before_snapshot_id == after_snapshot_id
+        else _event_type_counts(after_snapshot_id)
+    )
     return {
         "table": target,
         "incremental": starting_offsets is None,
@@ -257,6 +280,12 @@ def sync_kafka_to_iceberg(
         "cancellations_applied": cancel_count,
         "table_records": total_records,
         "table_data_files": total_files,
+        "time_travel_diff": {
+            "before_snapshot_id": before_snapshot_id,
+            "after_snapshot_id": after_snapshot_id,
+            "before_counts": before_counts,
+            "after_counts": after_counts,
+        },
         "snapshots": snapshots,
     }
 

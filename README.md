@@ -38,6 +38,13 @@ python3 scripts/dashboard/demo.py live-down
 
 `live-up` reuses the last successful batch when its artifacts and MongoDB readiness are present. Use `--rebuild` after changing cleaned inputs, schemas, or batch/model logic; regenerate the synthesized feed when changing its generation settings.
 
+The four tabs form a linear systems argument:
+
+- **1 · Compute & Plans:** compare equivalent join, date-filter, and cache execution plans alongside output parity before discussing time, shuffle, and input bytes. The full scan shows selectivity context; it answers a broader query. The live Pandas vs. Spark test compares sampled total RSS budgets, and a stopped Pandas run cannot establish cross-engine output equality.
+- **2 · Stream & Recovery:** send dirty/late input or matched purchase/cancel pairs; follow Kafka acknowledgement, committed offset progress, conservation accounting, and RocksDB state eviction. Use stress and checkpoint recovery to inspect backlog drain, state eviction, and replay continuity. Interval deltas can include concurrent traffic; a drained offset frontier does not imply finalized event-time windows.
+- **3 · Lakehouse ACID:** merge incremental Kafka purchases and terminal cancellations into Apache Iceberg, verify `VERSION AS OF` snapshot diffs, inspect snapshot lineage and Kafka offset bookmarks, and compact small Parquet files via `rewrite_data_files`.
+- **4 · Lambda Serving:** keep the user and batch/graph versions fixed, run a 30-request concurrent MongoDB `IXSCAN` explain probe, or send a global demand surge and compare the newer finalized trend view. Request time is measured by the API; the demand-update timer starts after Kafka acknowledgement. Unseen users receive global trends until a later batch supplies personal history.
+
 ### 2. Fast Synthetic Fixture UI (~30s, isolated MongoDB + API)
 ```bash
 python3 scripts/dashboard/demo.py up

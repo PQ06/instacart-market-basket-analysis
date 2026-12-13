@@ -316,6 +316,7 @@ class StreamTriggerRequest(StrictResponse):
 
 
 class StreamTriggerResponse(StrictResponse):
+    acknowledged_offsets: dict[StrictStr, StrictInt]
     status: Literal["dispatched"]
     scenario: StrictStr
     topic: StrictStr
@@ -326,7 +327,37 @@ class StreamTriggerResponse(StrictResponse):
     beyond_watermark_events: StrictInt = Field(ge=0)
     duplicate_events: StrictInt = Field(ge=0)
     poison_events: StrictInt = Field(default=0, ge=0)
+    target_product_id: StrictInt | None = None
+    paired_cancel_events: StrictInt = Field(default=0, ge=0)
     dispatched_at: datetime
+
+
+class MongoExplainPlan(StrictResponse):
+    collection: StrictStr
+    winning_stage: StrictStr
+    index_name: StrictStr | None = None
+    keys_examined: StrictInt = Field(ge=0)
+    docs_examined: StrictInt = Field(ge=0)
+    returned_docs: StrictInt = Field(ge=0)
+    execution_time_ms: StrictInt = Field(ge=0)
+
+
+class ServingProbeResponse(StrictResponse):
+    source_namespace: StrictStr
+    model_version: StrictStr
+    graph_version: StrictStr
+    total_requests: StrictInt = Field(ge=1)
+    concurrency: StrictInt = Field(ge=1)
+    warm_count: StrictInt = Field(ge=0)
+    cold_count: StrictInt = Field(ge=0)
+    wall_seconds: FiniteFloat = Field(ge=0)
+    throughput_rps: FiniteFloat = Field(ge=0)
+    p50_ms: FiniteFloat = Field(ge=0)
+    p95_ms: FiniteFloat = Field(ge=0)
+    max_ms: FiniteFloat = Field(ge=0)
+    mean_ms: FiniteFloat = Field(ge=0)
+    explain_plans: list[MongoExplainPlan]
+    observed_at: datetime
 
 
 class ControlPlaneActionStatus(StrictResponse):
@@ -372,6 +403,7 @@ class BenchmarkEngineStatus(StrictResponse):
     executor_rss_mib: FiniteFloat | None = None
     exit_code: StrictInt | None
     last_stage: StrictStr | None = None
+    physical_plan: StrictStr | None = None
     summary: StrictStr | None
     logs: list[StrictStr]
     result: dict[str, StrictInt] | None = None
@@ -455,6 +487,8 @@ class LakehouseTableStatus(StrictResponse):
     current_snapshot_id: StrictInt | None
     total_records: StrictInt = Field(ge=0)
     total_data_files: StrictInt = Field(ge=0)
+    total_size_bytes: StrictInt = Field(default=0, ge=0)
+    properties: dict[StrictStr, StrictStr] = Field(default_factory=dict)
     snapshots: list[dict[str, Any]]
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 from ...common.runtime import stored_utc
 
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -1157,4 +1158,172 @@ def serve_live_hybrid_inspector(
             "trend": round(ranked.metadata.gamma_effective, 4),
         },
         "items": items,
+    }
+
+
+def _find_scan_stage(node: Any) -> tuple[str, str | None]:
+    if not isinstance(node, Mapping):
+        return "UNKNOWN", None
+    stage = str(node.get("stage") or "")
+    if stage in {"IXSCAN", "COLLSCAN", "IDHACK", "COUNT_SCAN"}:
+        index_name = node.get("indexName")
+        return stage, str(index_name) if index_name else None
+    for key in ("queryPlan", "inputStage"):
+        child = node.get(key)
+        if isinstance(child, Mapping):
+            found = _find_scan_stage(child)
+            if found[0] != "UNKNOWN":
+                return found
+    for key in ("inputStages", "shards"):
+        children = node.get(key)
+        if isinstance(children, list):
+            for child in children:
+                found = _find_scan_stage(child)
+                if found[0] != "UNKNOWN":
+                    return found
+        elif isinstance(children, Mapping):
+            for child in children.values():
+                found = _find_scan_stage(child)
+                if found[0] != "UNKNOWN":
+                    return found
+    return (stage or "UNKNOWN"), None
+
+
+def _explain_cursor(cursor: Any, collection_name: str) -> dict[str, Any]:
+    raw = cursor.explain()
+    planner = raw.get("queryPlanner") if isinstance(raw, Mapping) else {}
+    stats = raw.get("executionStats") if isinstance(raw, Mapping) else {}
+    winning_stage, index_name = _find_scan_stage((planner or {}).get("winningPlan"))
+    return {
+        "collection": collection_name,
+        "winning_stage": winning_stage,
+        "index_name": index_name,
+        "keys_examined": max(0, int((stats or {}).get("totalKeysExamined") or 0)),
+        "docs_examined": max(0, int((stats or {}).get("totalDocsExamined") or 0)),
+        "returned_docs": max(0, int((stats or {}).get("nReturned") or 0)),
+        "execution_time_ms": max(0, int((stats or {}).get("executionTimeMillis") or 0)),
+    }
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float:
+    idx = min(len(sorted_vals) - 1, max(0, math.ceil((pct / 100.0) * len(sorted_vals)) - 1))
+    return round(sorted_vals[idx], 2)
+
+
+def probe_live_serving(
+    database: Any,
+    *,
+    source_namespace: str,
+    application_root: str | Path | None = None,
+    max_time_ms: int = 5_000,
+    total_requests: int = 30,
+    concurrency: int = 4,
+) -> dict[str, Any]:
+    """Run concurrent live serving requests and inspect MongoDB explain plans."""
+    model_version, graph_version = _active_versions(database, max_time_ms=max_time_ms)
+    if model_version is None or graph_version is None:
+        raise SnapshotNotReady("Active batch sources are required before running a serving probe")
+
+    try:
+        user_docs = list(
+            database[ALS_RECOMMENDATIONS_COLLECTION]
+            .find(
+                {"model_version": model_version, "als_rank": 1},
+                projection={"_id": 0, "user_id": 1},
+                max_time_ms=max_time_ms,
+            )
+            .limit(24)
+        )
+    except Exception as exc:
+        raise DatabaseReadFailure("failed to sample active users for serving probe") from exc
+
+    sample_users = [int(doc["user_id"]) for doc in user_docs if doc.get("user_id") is not None]
+    if not sample_users:
+        raise SnapshotNotReady("No indexed shoppers found for serving probe")
+
+    trend_ok = False
+    try:
+        trend_res = read_trend_snapshot(
+            database,
+            source_namespace=source_namespace,
+            as_of_event_time=datetime.now(timezone.utc),
+            max_time_ms=max_time_ms,
+        )
+        trend_ok = bool(trend_res.available and trend_res.trend_snapshot.rows)
+    except TrendSnapshotIndexUnavailable:
+        trend_ok = False
+
+    cold_target = 6 if trend_ok and total_requests >= 10 else 0
+    warm_target = total_requests - cold_target
+    workload_uids = [sample_users[i % len(sample_users)] for i in range(warm_target)] + [
+        999_999_999 - i for i in range(cold_target)
+    ]
+
+    def _run_one(uid: int) -> tuple[float, str]:
+        started = time.perf_counter()
+        res = serve_live_hybrid_inspector(
+            database,
+            user_id=uid,
+            source_namespace=source_namespace,
+            mode="hybrid",
+            application_root=application_root,
+            max_time_ms=max_time_ms,
+        )
+        return (time.perf_counter() - started) * 1000.0, str(res["mode"])
+
+    wall_start = time.perf_counter()
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        outcomes = list(pool.map(_run_one, workload_uids))
+    wall_seconds = max(1e-6, time.perf_counter() - wall_start)
+
+    latencies = sorted(lat for lat, _ in outcomes)
+    cold_observed = sum(1 for _, mode in outcomes if mode == "cold_user_trend_only")
+    warm_observed = len(outcomes) - cold_observed
+
+    try:
+        rec_explain = _explain_cursor(
+            database[ALS_RECOMMENDATIONS_COLLECTION]
+            .find(
+                {"model_version": model_version, "user_id": sample_users[0]},
+                projection={"_id": 0},
+                max_time_ms=max_time_ms,
+            )
+            .hint("uq_model_user_rank")
+            .sort([("als_rank", 1)])
+            .limit(20),
+            ALS_RECOMMENDATIONS_COLLECTION,
+        )
+        trend_explain = _explain_cursor(
+            database[TREND_BUNDLE_COLLECTION]
+            .find(
+                {
+                    "source_namespace": source_namespace,
+                    "window_end": {"$lte": datetime.now(timezone.utc)},
+                },
+                projection={"_id": 0},
+                max_time_ms=max_time_ms,
+            )
+            .hint(TREND_SELECTION_INDEX_NAME)
+            .sort([("window_end", -1)])
+            .limit(1),
+            TREND_BUNDLE_COLLECTION,
+        )
+    except Exception as exc:
+        raise DatabaseReadFailure("failed to inspect MongoDB explain plans for serving probe") from exc
+
+    return {
+        "source_namespace": source_namespace,
+        "model_version": model_version,
+        "graph_version": graph_version,
+        "total_requests": len(latencies),
+        "concurrency": concurrency,
+        "warm_count": warm_observed,
+        "cold_count": cold_observed,
+        "wall_seconds": round(wall_seconds, 3),
+        "throughput_rps": round(len(latencies) / wall_seconds, 1),
+        "p50_ms": _percentile(latencies, 50),
+        "p95_ms": _percentile(latencies, 95),
+        "max_ms": round(latencies[-1], 2),
+        "mean_ms": round(sum(latencies) / len(latencies), 2),
+        "explain_plans": [rec_explain, trend_explain],
     }

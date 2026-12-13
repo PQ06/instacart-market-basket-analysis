@@ -104,6 +104,7 @@ try:
     plan_txt = up._jdf.queryExecution().sparkPlan().toString()
     join_op = next((op for op in ("SortMergeJoin", "ShuffledHashJoin", "BroadcastHashJoin") if op in plan_txt), "DistributedJoin")
     print(f"STAGE {join_op} ({cfg['shuffle_partitions']} shuffle partitions)", flush=True)
+    print("PLAN " + json.dumps(plan_txt[:1500]), flush=True)
     # Consume every aggregate: counting groups alone lets Catalyst prune sums.
     row = up.agg(F.count("*").alias("groups"), F.sum("purchase_count").alias("purchases"),
         F.sum("reorder_sum").alias("reorders"),
@@ -179,6 +180,7 @@ class _EngineState:
     executor_rss_mib: float | None = None
     exit_code: int | None = None
     last_stage: str | None = None
+    physical_plan: str | None = None
     summary: str | None = None
     result: dict[str, int] | None = None
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=40))
@@ -282,6 +284,13 @@ class EngineBenchmarkRunner:
             with self._lock:
                 if line.startswith("STAGE "):
                     engine.last_stage = line[6:].strip() or None
+                elif line.startswith("PLAN "):
+                    try:
+                        parsed_plan = json.loads(line[5:])
+                        if isinstance(parsed_plan, str) and parsed_plan.strip():
+                            engine.physical_plan = parsed_plan.strip()
+                    except ValueError:
+                        pass
                 elif line.startswith("TIMING "):
                     try:
                         timing = json.loads(line[7:])
