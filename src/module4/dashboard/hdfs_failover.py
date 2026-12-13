@@ -254,11 +254,13 @@ class HdfsFailoverRunner:
                 },
             )
             threading.Thread(
-                target=self._run_drill, args=(str(info["Id"]), int(topology["live_datanodes"])), daemon=True
+                target=self._run_drill,
+                args=(str(info["Id"]), int(topology["live_datanodes"]), int(topology["under_replicated_blocks"])),
+                daemon=True,
             ).start()
             return self._snapshot_locked(topology)
 
-    def _run_drill(self, container_id: str, baseline_live: int) -> None:
+    def _run_drill(self, container_id: str, baseline_live: int, baseline_under: int) -> None:
         assert self._webhdfs_url is not None
         stopped = False
         current_phase = "baseline"
@@ -353,7 +355,7 @@ class HdfsFailoverRunner:
                     topo["reachable"]
                     and topo["live_datanodes"] >= baseline_live
                     and topo["dead_datanodes"] == 0
-                    and topo["under_replicated_blocks"] == 0
+                    and topo["under_replicated_blocks"] <= baseline_under
                     and topo["missing_blocks"] == 0
                 ):
                     healed_topo = topo

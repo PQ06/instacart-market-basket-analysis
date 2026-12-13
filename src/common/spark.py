@@ -104,9 +104,12 @@ def build_session(
         )
 
     pipeline = read_yaml_mapping(REPOSITORY_ROOT / "config" / "pipeline.yaml")
+    hdfs_rep = positive_int(config_section(pipeline, "storage")["hdfs_replication"], "storage.hdfs_replication")
     if driver_memory is None:
         driver_memory = config_section(pipeline, "profiles", "full")["driver_memory"]
-    builder = SparkSession.builder.appName(app_name).master(config.master)
+    builder = SparkSession.builder.appName(app_name).master(config.master).config(
+        "spark.hadoop.dfs.replication", str(hdfs_rep)
+    )
     for key, value in config_section(pipeline, "resources", "spark_ui_retention").items():
         positive_int(value, f"resources.spark_ui_retention.{key}")
         builder = builder.config(f"spark.{key}", str(value))

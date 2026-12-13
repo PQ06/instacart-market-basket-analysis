@@ -17,6 +17,7 @@ synthesis:
 
 # 1b. Lakehouse Storage (Apache Iceberg ACID on HDFS) & Batch Analytics Knobs
 storage:
+  hdfs_replication: 2              # Single source of truth for Spark/Iceberg HDFS client writes & live-up setrep
   iceberg:
     catalog: "lakehouse"
     namespace: "instacart"

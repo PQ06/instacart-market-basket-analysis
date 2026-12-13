@@ -377,25 +377,6 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "--model-version", f"als-{run_id}", "--graph-version", f"graph-{run_id}",
                 ]
             )
-        run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfsadmin", "-safemode", "wait"])
-        # Idempotently enforce 2x block replication on existing /instacart state without touching batch outputs.
-        jmx_proc = subprocess.run(
-            ["docker", "compose", "exec", "-T", "namenode", "curl", "-sf", "http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState"],
-            cwd=ROOT, check=False, capture_output=True, text=True,
-        )
-        live_dns = 0
-        if jmx_proc.returncode == 0 and jmx_proc.stdout:
-            try:
-                beans = json.loads(jmx_proc.stdout).get("beans") or []
-                live_dns = int(beans[0].get("NumLiveDataNodes") or 0) if beans else 0
-            except (ValueError, KeyError, TypeError):
-                live_dns = 0
-        has_instacart = subprocess.run(
-            ["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-test", "-d", "/instacart"],
-            cwd=ROOT, check=False, capture_output=True, text=True,
-        ).returncode == 0
-        if live_dns >= 2 and has_instacart:
-            run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-setrep", "-R", "-w", "2", "/instacart"])
         run(
             [
                 "docker", "compose", "exec", "-T", "mongodb", "mongosh", "--quiet", "instacart", "--eval",
@@ -425,6 +406,25 @@ def start_live_demo(*, rebuild: bool = False) -> None:
             "-m", "src.module3.cli", "iceberg-reset", "--run-id", "live-reset",
             "--output", "/tmp/live-reset",
         ])
+        hdfs_rep = int(pipeline["storage"]["hdfs_replication"])
+        run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfsadmin", "-safemode", "wait"])
+        jmx_proc = subprocess.run(
+            ["docker", "compose", "exec", "-T", "namenode", "curl", "-sf", "http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState"],
+            cwd=ROOT, check=False, capture_output=True, text=True,
+        )
+        live_dns = 0
+        if jmx_proc.returncode == 0 and jmx_proc.stdout:
+            try:
+                beans = json.loads(jmx_proc.stdout).get("beans") or []
+                live_dns = int(beans[0].get("NumLiveDataNodes") or 0) if beans else 0
+            except (ValueError, KeyError, TypeError):
+                live_dns = 0
+        has_instacart = subprocess.run(
+            ["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-test", "-d", "/instacart"],
+            cwd=ROOT, check=False, capture_output=True, text=True,
+        ).returncode == 0
+        if live_dns >= hdfs_rep and has_instacart:
+            run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-setrep", "-R", "-w", str(hdfs_rep), "/instacart"])
         run(
             [
                 "docker", "compose", "run", "-d", "--name", LIVE_STREAM_CONTAINER, "--entrypoint", "python3",
