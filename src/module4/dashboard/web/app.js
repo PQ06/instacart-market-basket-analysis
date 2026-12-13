@@ -152,18 +152,28 @@
     const pb = bench.partition_pruning || {};
     const pbPart = pb.partition_filter || {};
     const pbDate = pb.date_filter || {};
+    const pbFull = pb.full_scan || {};
     const pbPartTm = getTm(pbPart);
     const pbDateTm = getTm(pbDate);
-    const pbFullTm = getTm(pb.full_scan);
-    const pbRatio = pbPart.median_seconds > 0 && pbDate.median_seconds > 0 ? pbDate.median_seconds / pbPart.median_seconds : 0;
-    $("kpi-prune").textContent = pbRatio ? `${pbRatio.toFixed(2)}×` : "—";
+    const pbFullTm = getTm(pbFull);
     const inPart = pbPartTm.input_bytes;
     const inDate = pbDateTm.input_bytes;
-    const byteRatio = inPart > 0 && inDate > 0 ? inDate / inPart : 0;
+    const inFull = pbFullTm.input_bytes;
     const matched = getMatched(pbPart);
-    $("kpi-prune-sub").textContent = inPart && inDate
-      ? `${fmtBytes(inPart)} vs ${fmtBytes(inDate)} (${byteRatio.toFixed(1)}× fewer bytes${matched ? ` on ${fmtNum(matched)} rows` : ""})`
-      : "Recorded date / partition filter timings";
+    const bothPrunedByIceberg = inPart > 0 && inDate > 0 && inDate <= inPart * 1.05 && pbFull.median_seconds > 0 && inFull > inPart;
+    if (bothPrunedByIceberg) {
+      const fullRatio = pbPart.median_seconds > 0 ? pbFull.median_seconds / pbPart.median_seconds : 0;
+      const fullByteRatio = inFull / inPart;
+      $("kpi-prune").textContent = fullRatio ? `${fullRatio.toFixed(2)}×` : "—";
+      $("kpi-prune-sub").textContent = `${fmtBytes(inPart)} vs ${fmtBytes(inFull)} full scan (${Math.round(fullByteRatio)}× fewer bytes; date filter also pruned: ${pbDate.median_seconds.toFixed(2)}s)`;
+    } else {
+      const pbRatio = pbPart.median_seconds > 0 && pbDate.median_seconds > 0 ? pbDate.median_seconds / pbPart.median_seconds : 0;
+      $("kpi-prune").textContent = pbRatio ? `${pbRatio.toFixed(2)}×` : "—";
+      const byteRatio = inPart > 0 && inDate > 0 ? inDate / inPart : 0;
+      $("kpi-prune-sub").textContent = inPart && inDate
+        ? `${fmtBytes(inPart)} vs ${fmtBytes(inDate)} (${byteRatio.toFixed(1)}× fewer bytes${matched ? ` on ${fmtNum(matched)} rows` : ""})`
+        : "Recorded date / partition filter timings";
+    }
 
     const groups = Object.values(m4Spark).filter((v) => v && typeof v === "object" && "tasks" in v);
     const totalTasks = groups.reduce((acc, g) => acc + Number(g.tasks || 0), 0);
@@ -304,8 +314,10 @@
         .map(([k, v]) => `${esc(k)} ${(Number(v) * 100).toFixed(1)}%`)
         .join(", ");
       const impLine = impPairs ? `<li><strong>Top Learned Weights:</strong> ${impPairs}</li>` : "";
-      const mongoLine = m4Mongo.single_writer_policy
-        ? `<li><strong>Mongo Swap:</strong> <code>${esc(m4Mongo.single_writer_policy)}</code> | ${fmtNum(m4Mongo.recommendations?.documents)} user recs + ${fmtNum(m4Mongo.graph?.documents)} nodes</li>`
+      const mongoValid = Boolean(m4Mongo.recommendations?.published || m4Mongo.graph?.published || m4Mongo.single_writer_policy);
+      const mongoPolicy = m4Mongo.single_writer_policy || (m4Mongo.recommendations?.validation_after_promote?.valid && m4Mongo.graph?.validation_after_promote?.valid ? "staged_atomic_swap (valid=true)" : "staged_swap");
+      const mongoLine = mongoValid
+        ? `<li><strong>Mongo Swap:</strong> <code>${esc(mongoPolicy)}</code> | ${fmtNum(m4Mongo.recommendations?.documents)} user recs + ${fmtNum(m4Mongo.graph?.documents)} nodes</li>`
         : `<li><strong>Mongo Swap:</strong> Unavailable (no publication receipt mounted).</li>`;
       integrityWrap.innerHTML = `<ul style="margin:0;padding-left:1.15rem">${lakeLine}${splitLine}${rankerLine}${impLine}${mongoLine}</ul>`;
     }
@@ -703,6 +715,7 @@
       const tot = snap.session_totals || {};
       renderReconciliation(snap);
       if (Number(tot.input_rows ?? 0) > 0) {
+        if (!state.lastDispatchedSub) setProofStep(1, 'warm-up active', 'done');
         setProofStep(2, 'batch observed', 'done');
         setProofStep(3, 'waiting for window…', 'active');
       }
@@ -909,7 +922,7 @@
     const wrap = $("graph-svg-wrap");
     const list = $("graph-neighbors-list");
     const nbrs = data.top_neighbors || [];
-    const w = 460, h = 340, cx = w / 2, cy = h / 2, r = 118;
+    const w = 500, h = 365, cx = w / 2, cy = h / 2, r = 122;
     const maxW = Math.max(...nbrs.map((n) => n.weight), 1);
     const lines = [];
     const nodes = [];
@@ -920,20 +933,25 @@
       const ny = cy + r * Math.sin(angle);
       const strokeW = 1.5 + 4.5 * (n.weight / maxW);
       lines.push(`<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="${strokeW.toFixed(1)}" />`);
-      const mx = (cx + nx) / 2, my = (cy + ny) / 2;
-      lines.push(`<text x="${mx.toFixed(1)}" y="${my.toFixed(1)}" fill="#93a4c3" font-size="10" text-anchor="middle">${fmtNum(n.weight)}</text>`);
+      const mx = cx + r * 0.54 * Math.cos(angle);
+      const my = cy + r * 0.54 * Math.sin(angle);
+      const wLabel = fmtNum(n.weight);
+      const pillW = Math.max(30, wLabel.length * 6.5 + 10);
+      lines.push(`<rect x="${(mx - pillW / 2).toFixed(1)}" y="${(my - 8).toFixed(1)}" width="${pillW.toFixed(1)}" height="15" rx="4" fill="#0b1224" fill-opacity="0.92" />`);
+      lines.push(`<text x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" fill="#93c5fd" font-size="9.5" text-anchor="middle">${wLabel}</text>`);
       const shortName = n.product_name.length > 20 ? n.product_name.slice(0, 19) + "…" : n.product_name;
+      const labelY = Math.sin(angle) < -0.25 ? ny - 26 : ny + 32;
       nodes.push(`
         <g class="graph-node" data-pid="${n.product_id}" style="cursor:pointer">
           <circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="20" fill="#16213a" stroke="#14b8a6" stroke-width="2" />
           <text x="${nx.toFixed(1)}" y="${(ny + 3).toFixed(1)}" fill="#e6edf7" font-size="9" text-anchor="middle">#${n.product_id}</text>
-          <text x="${nx.toFixed(1)}" y="${(ny + 32).toFixed(1)}" fill="#cbd5e1" font-size="10" text-anchor="middle">${esc(shortName)}</text>
+          <text x="${nx.toFixed(1)}" y="${labelY.toFixed(1)}" fill="#cbd5e1" font-size="10" text-anchor="middle">${esc(shortName)}</text>
         </g>`);
     });
 
     const centerTitle = data.product_name.length > 22 ? data.product_name.slice(0, 21) + "…" : data.product_name;
     wrap.innerHTML = `
-      <svg viewBox="0 0 ${w} ${h}" width="100%" height="340" role="img" aria-label="Co-purchase graph">
+      <svg viewBox="0 0 ${w} ${h}" width="100%" height="365" role="img" aria-label="Co-purchase graph">
         ${lines.join("")}
         ${nodes.join("")}
         <circle cx="${cx}" cy="${cy}" r="28" fill="#0284c7" stroke="#f8fafc" stroke-width="2" />
