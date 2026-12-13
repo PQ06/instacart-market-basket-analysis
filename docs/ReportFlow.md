@@ -37,7 +37,7 @@ Replacing plain HDFS Parquet directories with Apache Iceberg 1.12.0 solves three
 
 All full-scale batch, lakehouse, streaming, and serving workloads run on a deliberately constrained evaluation host: **4 CPU cores, 15 GiB RAM, and 0 B swap**. Zero swap turns memory management from a soft tuning exercise into a hard systems boundary: any daemon or executor exceeding physical memory triggers an immediate Linux kernel out-of-memory kill (`SIGKILL`) rather than gradual paging. Every distributed control documented in this report (explicit daemon ceilings, clustered sorted writes, candidate capping, backend RDD release, offset admission, and RocksDB off-heap state) exists to guarantee deterministic completion under that physical constraint while transferring unchanged to multi-node YARN or Kubernetes clusters.
 
-Table \ref{tab:state-ownership} defines the four independent durable state owners. Crucially, the system does **not** claim distributed cross-store ACID transactions across Kafka, HDFS, and MongoDB. Instead, it enforces an explicit **per-owner monotonic consistency contract**: Kafka offsets track durable replay progress; Spark checkpoints preserve streaming query identity and deduplication state; Apache Iceberg provides single-table ACID snapshot isolation (explicitly per table rather than cross-table); and MongoDB enforces atomic single-collection promotion gated by a readiness document. Online serving is therefore eventually consistent between the active batch generation and the newest finalized trend window, while guaranteeing that no request ever observes a half-written batch table or a partially published trend bundle.
+Table \ref{tab:state-ownership} defines the four independent durable state owners. The system does **not** claim distributed cross-store ACID transactions across Kafka, HDFS, and MongoDB. Instead, it enforces an explicit **per-owner monotonic consistency contract**: Kafka offsets track durable replay progress; Spark checkpoints preserve streaming query identity and deduplication state; Apache Iceberg provides single-table ACID snapshot isolation (explicitly per table rather than cross-table); and MongoDB enforces atomic single-collection promotion gated by a readiness document. Online serving is therefore eventually consistent between the active batch generation and the newest finalized trend window, while guaranteeing that no request ever observes a half-written batch table or a partially published trend bundle.
 
 \begin{table}[htbp]
 \centering
@@ -257,7 +257,7 @@ Repeated Iceberg aggregation & Uncached: 2.158 s & Explicit cache reuse: 2.095 s
 \label{tab:iceberg-bench}
 \end{table}
 
-Three architectural lessons emerge directly from Table \ref{tab:iceberg-bench}. First, contrasting the 795K-row local run (1.041 s vs.\ 1.062 s) against the 32.43M-row cluster run (16.117 s vs.\ 2.271 s) proves why physical plans cannot be extrapolated from small datasets: broadcast distribution only pays off once fact-table shuffle and disk spill dominate execution. Second, under plain Parquet (Appendix C), wrapping a timestamp column in a date expression defeated Hive directory pruning and incurred a 22.25$\times$ penalty; Iceberg's manifest evaluator inspects per-file min/max bounds inside Avro manifests and prunes 64 of 67 files *before opening a single Parquet footer*, compressing equivalent 7-day queries down to 1.31 MB across 3 tasks (1.31$\times$ parity). Third, explicit Spark caching must be weighed against warm Linux OS page caches: when uncached and cached reuse differ by only 63 ms (2.158 s vs.\ 2.095 s), pinning executor memory competes needlessly with joins and iterative ML.
+Three engineering findings emerge directly from Table \ref{tab:iceberg-bench}. First, contrasting the 795K-row local run (1.041 s vs.\ 1.062 s) against the 32.43M-row cluster run (16.117 s vs.\ 2.271 s) proves why physical plans cannot be extrapolated from small datasets: broadcast distribution only pays off once fact-table shuffle and disk spill dominate execution. Second, under plain Parquet (Appendix C), wrapping a timestamp column in a date expression defeated Hive directory pruning and incurred a 22.25$\times$ penalty; Iceberg's manifest evaluator inspects per-file min/max bounds inside Avro manifests and prunes 64 of 67 files *before opening a single Parquet footer*, compressing equivalent 7-day queries down to 1.31 MB across 3 tasks (1.31$\times$ parity). Third, explicit Spark caching must be weighed against warm Linux OS page caches: when uncached and cached reuse differ by only 63 ms (2.158 s vs.\ 2.095 s), pinning executor memory competes needlessly with joins and iterative ML.
 
 \FloatBarrier
 # Event-Time Streaming, Lakehouse ACID, Fault Isolation, and Serving
@@ -292,7 +292,7 @@ Three streaming state-management choices keep the speed layer bounded inside two
 
 ## Backpressure Admission, Quarantine, and Fault Isolation
 
-Under a 2,000 events/s burst, unbounded micro-batches would overwhelm 768 MiB executors. Capping Kafka offset admission at **3,000 offsets per 5-second trigger** (~600 events/s nominal ceiling) forces traffic surges to buffer durably inside Kafka's 4 topic partitions rather than crashing Spark (Figure \ref{fig:backpressure}). Crucially, **draining Kafka lag is distinct from evicting RocksDB state**: zero consumer lag only proves that Spark caught up to the offset frontier, whereas RocksDB rows expire solely when newer event timestamps push the watermark past `window end + 30 s`.
+Under a 2,000 events/s burst, unbounded micro-batches would overwhelm 768 MiB executors. Capping Kafka offset admission at **3,000 offsets per 5-second trigger** (~600 events/s nominal ceiling) forces traffic surges to buffer durably inside Kafka's 4 topic partitions rather than crashing Spark (Figure \ref{fig:backpressure}). Note that **draining Kafka lag is distinct from evicting RocksDB state**: zero consumer lag only proves that Spark caught up to the offset frontier, whereas RocksDB rows expire solely when newer event timestamps push the watermark past `window end + 30 s`.
 
 \begin{figure}[htbp]
 \centering
@@ -443,7 +443,7 @@ Overall architecture & Lambda + Iceberg Lakehouse & Streaming-only Kappa & Globa
 Table format & Apache Iceberg 1.12 (\texttt{HadoopCatalog}) & Plain HDFS Parquet / REST Catalog & Eliminates 22.25$\times$ date-filter penalty and enables \texttt{MERGE INTO} tombstones; single-writer fits \texttt{HadoopCatalog} (REST needed for multi-writer prod) \\
 Streaming state & RocksDB off-heap StateStore & Default JVM Heap StateStore & Avoids GC pauses and heap OOMs inside 768 MiB executors across 12 overlapping sliding panes \\
 Horizon aggregation & Single conditional 30 s / 120 s operator & Two independent streaming queries & Eliminates a 3rd RocksDB store and halves Kafka deserialization overhead \\
-Stage-2 ranker & Standardized L2 Logistic Regression & Full cross-join / Distributed GBDT & Avoids 10.25B-pair blowup; fits convexly in 1.5 GiB executors with interpretable linear weights \\
+Stage-2 ranker & Standardized L2 Logistic Regression & Full cross-join / Distributed GBDT & Avoids 10.25B-pair explosion; fits convexly in 1.5 GiB executors with interpretable linear weights \\
 Serving publication & Staged MongoDB rename + \texttt{IXSCAN} & Direct upserts / Online Spark & Zero Spark jobs at request time; atomic rename + readiness gate prevents torn reads \\
 \bottomrule
 \end{tabular}
@@ -468,7 +468,7 @@ Every operational boundary is explicitly separated between **verified controls**
 
 ## Conclusion
 
-The central lesson of this project concerns the **unit of work**: one basket line expands quadratically into graph pairs, one stream event replicates across 12 window panes, a duplicate ID adds zero demand, an empty Kafka queue does not close an event-time window, and a container restart does not prove recovery. Bounding intermediate work at two chokepoints ($\le 90$ candidates/user offline; $\le 40$ online) while enforcing broadcast plans, clustered Iceberg writes, backend RDD release, RocksDB watermarks, `MERGE INTO` tombstones, and compound `IXSCAN` serving lets the full 33.82M-row pipeline run deterministically inside 15 GiB with zero failures.
+Across all five modules, reliable scaling depends on controlling the true **unit of work**: one basket line expands quadratically into graph pairs, one stream event replicates across 12 window panes, a duplicate ID adds zero demand, an empty Kafka queue does not close an event-time window, and a container restart does not prove recovery. Bounding intermediate work at two chokepoints ($\le 90$ candidates/user offline; $\le 40$ online) while enforcing broadcast plans, clustered Iceberg writes, backend RDD release, RocksDB watermarks, `MERGE INTO` tombstones, and compound `IXSCAN` serving lets the full 33.82M-row pipeline run deterministically inside 15 GiB with zero failures.
 
 \clearpage
 \appendix

@@ -13,14 +13,14 @@
 
 \node[box,text width=3.55cm,minimum height=0.90cm] (w3) at (0,2.76) {\textbf{3. ALS, Graph \& Ranker}\\10.25B pairs \& 3.2M baskets};
 \node[state,text width=4.45cm,minimum height=0.90cm] (h3) at (4.75,2.76) {238.4M skewed graph pairs\\\& leaked MLlib/GraphX RDDs};
-\node[live,text width=5.55cm,minimum height=0.90cm] (c3) at (10.50,2.76) {\textbf{Spark ML/Graph:} $\le$90/user cap,\\96 partitions \& scope RDD release};
+\node[live,text width=5.55cm,minimum height=0.90cm] (c3) at (10.50,2.76) {\textbf{Spark ML/Graph:} $\le$90/user cap,\\96 partitions \& explicit RDD cleanup};
 
 \node[box,text width=3.55cm,minimum height=0.90cm] (w4) at (0,1.38) {\textbf{4. Live Trends \& Cancels}\\bursts, dups, poison \& late};
 \node[state,text width=4.45cm,minimum height=0.90cm] (h4) at (4.75,1.38) {3.3$\times$ burst backlog, JVM state\\OOM \& resurrected cancels};
 \node[live,text width=5.55cm,minimum height=0.90cm] (c4) at (10.50,1.38) {\textbf{Kafka + RocksDB + Iceberg:} 3,000/5s\\cap, 12-pane state, DLQ \& tombstones};
 
 \node[box,text width=3.55cm,minimum height=0.90cm] (w5) at (0,0.00) {\textbf{5. Online Top-20 Serving}\\4.12M recs + live trends};
-\node[state,text width=4.45cm,minimum height=0.90cm] (h5) at (4.75,0.00) {Driver collect blowup, torn\\reads \& full collection scans};
+\node[state,text width=4.45cm,minimum height=0.90cm] (h5) at (4.75,0.00) {Driver OOM on export, partial\\reads \& full collection scans};
 \node[live,text width=5.55cm,minimum height=0.90cm] (c5) at (10.50,0.00) {\textbf{MongoDB + FastAPI:} atomic rename,\\compound \texttt{IXSCAN} \& $\le$40 blend};
 
 \foreach \i in {1,2,3,4,5}{

@@ -142,54 +142,54 @@ SOICT}{Group 03 · Big Data Storage and Processing (IT4043E) · HUST SOICT}}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Warm shoppers:} Weekly grocery habits shift slowly across
-  months of historical orders.
+  \textbf{Returning shoppers:} Weekly grocery habits shift slowly across
+  months of past orders.
 \item
-  \textbf{Live store surges:} Sudden demand spikes emerge within minutes
-  and matter to both warm and brand-new shoppers.
+  \textbf{Live store surges:} Sudden demand spikes appear within minutes
+  and matter to both returning and new shoppers.
 \item
-  \textbf{Engineering goal:} Blend both clocks inside one top-20 list
-  without retraining batch models every minute.
+  \textbf{System goal:} Combine both signals in one top-20 list without
+  retraining batch models every minute.
 \end{itemize}
 
-\note{Start with a simple story. A regular shopper buys milk every week,
-while on a hot afternoon bottled water suddenly surges across the store.
-Those two signals live on completely different clocks: weekly history
-describes one household over months, while a sudden surge describes the
-whole store over minutes. Our goal is to serve both cleanly in one
+\note{Start with a concrete scenario. A regular shopper buys milk every
+week, while on a hot afternoon bottled water suddenly surges across the
+store. Those two signals run on completely different clocks: weekly
+history describes one household over months, while a sudden surge
+describes the whole store over minutes. Our goal is to serve both in one
 top-20 recommendation list, even for a brand-new shopper with zero
-purchase history.}
+history.}
 \end{frame}
 
 \begin{frame}{Data skew: 59\% reorders \& 81\% head volume}
 \protect\phantomsection\label{data-skew-59-reorders-81-head-volume}
 \phase{2 · Data \& problem characteristics}
 \begin{center}
-\includegraphics[width=.84\linewidth,height=.46\textheight,keepaspectratio]{latex/figures/product-concentration.pdf}
+\includegraphics[width=.84\linewidth,height=.44\textheight,keepaspectratio]{latex/figures/product-concentration.pdf}
 \end{center}
 
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Full scale:} \textbf{33.82M} purchase lines across
+  \textbf{Dataset scale:} \textbf{33.82M} purchase lines across
   \textbf{206,209} households and \textbf{49,688} distinct products.
 \item
-  \textbf{Heavy repeat \& head skew:} \textbf{58.97\%} of purchases are
-  reorders, and the top \textbf{10\%} of SKUs drive \textbf{81.4\%} of
+  \textbf{Strong repeat \& head skew:} \textbf{58.97\%} of purchases are
+  reorders, and the top \textbf{10\%} of items drive \textbf{81.4\%} of
   volume.
 \item
-  \textbf{Why one heuristic fails:} Personal history predicts staples
-  well, but collaborative filtering, graph structure, and live trends
-  are required for discovery and cold shoppers.
+  \textbf{Why one model fails:} Personal history predicts staples well,
+  but ALS, graphs, and live trends are needed for discovery and new
+  shoppers.
 \end{itemize}
 
-\note{Before choosing any Big-Data tool, look closely at the dataset
+\note{Before picking any Big-Data tool, look closely at the dataset
 itself. Nearly 59 percent of purchases are repeat staples, so personal
-history is strong, yet it can never discover a new product. Meanwhile,
+history is strong, yet it can never recommend a new product. Meanwhile,
 just 10 percent of products account for 81.4 percent of total volume.
-Supporting repeat habits, long-tail discovery, and sudden store surges
-forces three distinct workloads: historical aggregations, iterative
-collaborative and graph modeling, and real-time stream processing.}
+Supporting repeat habits, product discovery, and live store surges
+requires three separate workloads: historical aggregations, iterative
+collaborative and graph models, and real-time streaming.}
 \end{frame}
 
 \begin{frame}{Hidden quadratic skew: large baskets dominate pairs}
@@ -202,24 +202,24 @@ collaborative and graph modeling, and real-time stream processing.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Quadratic pair blowup:} Just \textbf{9.4\%} of baskets
-  (\textgreater20 items) generate \textbf{47.7\%} of all
-  \textbf{238.43M} raw co-purchase pairs.
+  \textbf{Large baskets explode pair counts:} Just \textbf{9.4\%} of
+  baskets (\textgreater20 items) produce \textbf{47.7\%} of all
+  \textbf{238.43M} co-purchase pairs.
 \item
-  \textbf{Dense scoring wall:} Scoring every household against every SKU
-  would materialize \textbf{10.25B} user-product pairs (\textgreater800
+  \textbf{All-pairs scoring is infeasible:} Scoring every household
+  against every product creates \textbf{10.25B} pairs (\textgreater800
   GB for 10 features).
 \item
-  \textbf{Key insight:} Input row counts hide the real compute unit;
-  Big-Data controls must bound quadratic expansion before training.
+  \textbf{Why row counts mislead:} Raw input size hides the true compute
+  cost; we must cap pair expansion before model training.
 \end{itemize}
 
 \note{Row count alone is misleading in grocery analytics. A basket of m
-products emits m times (m minus 1) over 2 co-purchase pairs. Across 3.21
-million prior baskets, the largest 9.4 percent of orders generate nearly
-half of all 238.43 million raw pairs, creating severe shuffle skew. Even
-worse, scoring all 206,209 users against all 49,688 products would
-produce 10.25 billion rows. That physical reality drives every systems
+products creates m times (m minus 1) over 2 co-purchase pairs. Across
+3.21 million prior baskets, the largest 9.4 percent of orders generate
+nearly half of all 238.43 million raw pairs, causing heavy shuffle skew.
+Scoring all 206,209 users against all 49,688 products would produce
+10.25 billion rows. That physical reality drives every architecture
 choice that follows.}
 \end{frame}
 
@@ -233,16 +233,17 @@ choice that follows.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Why Lambda (not pure Kappa):} 10-pass global ALS and
-  10-iteration PageRank need immutable batch snapshots, not unbounded
-  stream state.
+  \textbf{Why Lambda instead of pure Kappa:} 10-pass global ALS and
+  10-iteration PageRank require fixed batch snapshots, not unbounded
+  streaming state.
 \item
-  \textbf{Why Iceberg (not plain Parquet):} Adds manifest-level pruning,
-  atomic \texttt{MERGE\ INTO} cancellations, and small-file compaction.
+  \textbf{Why Iceberg instead of plain Parquet:} Adds manifest file
+  pruning, atomic \texttt{MERGE\ INTO} cancellations, and small-file
+  compaction.
 \item
-  \textbf{Bounded host:} Explicit container caps (\textbf{8.375 GiB}
-  nominal) keep full-scale execution safely inside \textbf{15 GiB} with
-  zero swap.
+  \textbf{Strict 15 GiB host budget:} Explicit memory caps
+  (\textbf{8.375 GiB} total nominal) keep full execution safely inside
+  \textbf{15 GiB} with zero swap.
 \end{itemize}
 
 \note{Why choose Lambda plus Apache Iceberg instead of a streaming-only
@@ -250,8 +251,8 @@ Kappa design? Because global matrix factorization and stationary
 PageRank iterate ten times over 32.4 million historical lines, so
 maintaining exact global iterative state inside a stream is impractical
 on bounded memory. Pairing HDFS and Iceberg for batch with Kafka and
-RocksDB for streaming isolates both clocks cleanly, while explicit
-container caps prevent kernel OOM kills on our zero-swap host.}
+RocksDB for streaming separates both clocks cleanly, while explicit
+memory caps prevent Linux OOM kills on our zero-swap host.}
 \end{frame}
 
 \begin{frame}{1:1 mapping: each ML stage to its Big-Data control}
@@ -262,24 +263,23 @@ container caps prevent kernel OOM kills on our zero-swap host.}
 \begin{center}
 \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}p{0.31\linewidth}>{\raggedright\arraybackslash}p{0.40\linewidth}@{}}
 \toprule
-\textbf{ML / Product Stage} & \textbf{Scale \& Real-World Hazard} & \textbf{Big-Data Core Control} \\
+\textbf{ML / Product Stage} & \textbf{Scale \& Real-World Problem} & \textbf{Big-Data Core Control} \\
 \midrule
-\textbf{1. Ingestion \& History}\newline 33.8M order lines & $\sim$60 open Parquet writers (OOM) \& 142 MB unpruned scans & \textbf{HDFS + Iceberg 1.12:} clustered writer (1/task) \& 108.6$\times$ manifest pruning \\
-\textbf{2. Feature \& KPI Joins}\newline 32.4M fact $\times$ dims & 292 MB fact shuffle \& 433 MB memory/disk spill & \textbf{Spark SQL:} Broadcast-Hash join (7.10$\times$ faster, 6.1 KB shuffle, 0 B spill) \\
-\textbf{3. ALS, Graph \& Ranker}\newline 10.25B pairs \& 3.2M baskets & 238.4M skewed graph pairs \& leaked MLlib/GraphX RDDs & \textbf{Spark ML / Graph:} $\le$90/user cap, 96 edge partitions \& scope RDD release \\
-\textbf{4. Live Trends \& Cancels}\newline bursts, dups, poison \& late & 3.3$\times$ burst backlog, JVM state OOM \& resurrected cancels & \textbf{Kafka + RocksDB + Iceberg:} 3,000/5 s cap, 12-pane state, DLQ \& tombstones \\
-\textbf{5. Online Top-20 Serving}\newline 4.12M recs + live trends & Driver collect blowup, torn reads \& full collection scans & \textbf{MongoDB + FastAPI:} atomic rename, compound \texttt{IXSCAN} \& $\le$40 blend \\
+\textbf{1. Ingestion \& history}\newline 33.8M order lines & $\sim$60 open Parquet writers (OOM) \& 142 MB full scans & \textbf{HDFS + Iceberg 1.12:} sorted clustered writes (1/task) \& 108.6$\times$ manifest pruning \\
+\textbf{2. Feature \& KPI joins}\newline 32.4M fact $\times$ dims & 292 MB fact shuffle \& 433 MB memory/disk spill & \textbf{Spark SQL:} Broadcast-Hash join (7.10$\times$ faster, 6.1 KB shuffle, 0 B spill) \\
+\textbf{3. ALS, Graph \& ranker}\newline 10.25B pairs \& 3.2M baskets & 238.4M skewed graph pairs \& leaked JVM RDDs & \textbf{Spark ML / Graph:} cap $\le$90/user, 96 graph partitions \& explicit RDD cleanup \\
+\textbf{4. Live trends \& cancels}\newline bursts, dups, poison \& late & 3.3$\times$ traffic bursts, JVM state OOM \& stale cancels & \textbf{Kafka + RocksDB + Iceberg:} 3,000/5 s cap, off-heap state, DLQ \& tombstones \\
+\textbf{5. Online Top-20 serving}\newline 4.12M recs + live trends & Driver OOM on export, partial reads \& full scans & \textbf{MongoDB + FastAPI:} atomic swap, indexed lookups (\texttt{IXSCAN}) \& $\le$40 blend \\
 \bottomrule
 \end{tabular}
 \end{center}
 \endgroup
 
-\note{This table gives the exact 1-to-1 mapping from every ML product
-stage to the physical bottleneck it hits on 15 GiB RAM and the specific
-Big-Data control we built for it. Every component in our stack, from
-HDFS and Iceberg through Spark SQL, Spark ML, Kafka, RocksDB, and
-MongoDB, exists to eliminate one concrete failure mode rather than
-adding complexity for its own sake.}
+\note{This table maps every ML product stage to the physical bottleneck
+it hits on 15 GiB RAM and the specific Big-Data control we built to
+solve it. Every component in our stack, from HDFS and Iceberg through
+Spark SQL, Spark ML, Kafka, RocksDB, and MongoDB, removes one concrete
+failure mode rather than adding complexity for its own sake.}
 \end{frame}
 
 \begin{frame}{Bounding ML: 10.25B pairs down to 90 per user}
@@ -292,31 +292,30 @@ adding complexity for its own sake.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Strict chronological split:} Features, ALS, graph, and ranker
-  train strictly on prior history with zero leakage into the held-out
-  basket.
+  \textbf{No future leakage:} Features, ALS, co-purchase graph, and
+  ranker train strictly on prior orders before the held-out basket.
 \item
-  \textbf{552x candidate cut:} Stage-1 union (\textbf{35} personal +
-  \textbf{20} ALS + \textbf{15} graph + \textbf{20} popular) caps
-  Stage-2 assembly to \(\le\) \textbf{18.56M} pairs.
+  \textbf{552x smaller search space:} Stage-1 union (\textbf{35}
+  personal + \textbf{20} ALS + \textbf{15} graph + \textbf{20} popular)
+  caps Stage 2 at \(\le\) \textbf{18.56M} pairs.
 \item
-  \textbf{Distributed model bounds:} GraphFrames PageRank runs on
-  \textbf{96} source-key partitions; log-compressed ALS uses
-  \textbf{16x16} distributed blocks.
+  \textbf{Partitioned iterative models:} PageRank runs on \textbf{96}
+  source-key partitions; log-compressed ALS uses \textbf{16x16}
+  distributed blocks.
 \end{itemize}
 
-\note{Before fitting our Stage-2 logistic ranker, we bound the compute
-graph in three ways. First, every feature and model uses strictly prior
-orders so no future label leaks backward. Second, our four-source
-Stage-1 union caps each shopper to at most 90 candidates, cutting 10.25
-billion possible pairs down to 18.56 million. Third, we prune
+\note{Before fitting our Stage-2 logistic ranker, we bound the
+computation in three ways. First, every feature and model uses strictly
+prior orders so no future label leaks backward. Second, our four-source
+Stage-1 union limits each shopper to at most 90 candidates, cutting
+10.25 billion possible pairs down to 18.56 million. Third, we prune
 single-occurrence graph edges and repartition across 96 partitions for
 PageRank, while compressing ALS counts logarithmically across 16 by 16
 blocks.}
 \end{frame}
 
-\begin{frame}{Batch \& Lakehouse OOM scars we fixed at scale}
-\protect\phantomsection\label{batch-lakehouse-oom-scars-we-fixed-at-scale}
+\begin{frame}{Fixing memory failures at full 33.82M-row scale}
+\protect\phantomsection\label{fixing-memory-failures-at-full-33.82m-row-scale}
 \phase{3 · Techniques \& why they fit}
 \begin{center}
 \diagram{lakehouse-write}
@@ -325,30 +324,29 @@ blocks.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Clustered sorted writes:} Repartitioning and sorting by day
-  drops open Iceberg writers from \textasciitilde60/executor to
-  \textbf{1/task}, fixing ingest OOMs.
+  \textbf{Sorted clustered writes:} Sorting by day cuts open Iceberg
+  writers from \textasciitilde60 per executor to \textbf{1 per task},
+  fixing write OOMs.
 \item
-  \textbf{HDFS Parquet lineage cuts:} Materializing stage outputs to
-  HDFS breaks long Catalyst DAGs without disk-only wide RDD caching.
+  \textbf{Breaking long Spark DAGs:} Saving intermediate stages to HDFS
+  Parquet replaces heavy wide RDD disk caching.
 \item
-  \textbf{JVM backend RDD hygiene:} Scoping ALS and PageRank frees
-  \textbf{9} GraphX and \textbf{2} MLlib leaked Scala RDDs that
-  DataFrame unpersist misses.
+  \textbf{Freeing hidden Spark RDDs:} PySpark unpersist misses internal
+  Scala RDDs inside ALS and PageRank; explicit cleanup freed \textbf{9}
+  GraphX and \textbf{2} MLlib RDDs.
 \end{itemize}
 
-\note{Default Spark settings ran fine on small samples but crashed
+\note{Default Spark settings worked on small samples but crashed
 repeatedly at 33.82 million rows inside 1,536 MiB executors. Unsorted
 daily Iceberg writes held roughly 60 Parquet buffers open at once until
 we switched to sorted clustered writes with one writer per task. We also
-replaced wide RDD caching with Parquet staging and discovered that
-PySpark unpersist does not release internal Scala RDDs registered by ALS
-and GraphX, so we reclaim all 9 GraphX and 2 MLlib RDDs
-deterministically on scope exit.}
+saved wide stage outputs to HDFS Parquet instead of caching wide RDDs,
+and explicitly released 9 GraphX and 2 MLlib internal Scala RDDs that
+normal DataFrame unpersist leaves behind.}
 \end{frame}
 
-\begin{frame}{Speed layer: dual-horizon bursts \& 12-pane RocksDB}
-\protect\phantomsection\label{speed-layer-dual-horizon-bursts-12-pane-rocksdb}
+\begin{frame}{Speed layer: detecting bursts with bounded state}
+\protect\phantomsection\label{speed-layer-detecting-bursts-with-bounded-state}
 \phase{3 · Techniques \& why they fit}
 \begin{center}
 \includegraphics[width=.88\linewidth,height=.45\textheight,keepaspectratio]{latex/figures/demand-patterns.pdf}
@@ -357,31 +355,30 @@ deterministically on scope exit.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Dual-horizon contrast:} One signed \textbf{30 s / 120 s}
-  operator scores a sharp burst at \textbf{4.567} vs.~\textbf{0.419} for
-  dispersed demand on equal volume.
+  \textbf{Separating bursts from steady sales:} Comparing \textbf{30 s}
+  vs.~\textbf{120 s} counts scores a sharp burst at \textbf{4.567}
+  vs.~\textbf{0.419} on equal volume.
 \item
-  \textbf{Off-heap RocksDB state:} Each event spans \textbf{12} sliding
-  panes (120 s / 10 s); off-heap RocksDB prevents JVM GC stalls inside
-  \textbf{768 MiB}.
+  \textbf{Keeping state off the JVM heap:} Each event updates
+  \textbf{12} sliding panes (120 s / 10 s); RocksDB stores that state
+  off-heap inside \textbf{768 MiB}.
 \item
-  \textbf{Kafka admission control:} Capping triggers at \textbf{3,000
-  offsets / 5 s} absorbs \textbf{3.3x} bursts cleanly (Kafka lag grows,
-  state stays bounded).
+  \textbf{Absorbing 3.3x traffic spikes:} Capping Kafka reads at
+  \textbf{3,000 events / 5 s} lets bursts wait safely in Kafka without
+  crashing Spark.
 \end{itemize}
 
-\note{In the speed layer, raw 2-minute volume cannot tell a sudden flash
-surge from steady background sales. Folding a 30-second short window and
-a 120-second long window into one signed operator gives a 10.9-times
-contrast on identical volume. Because a 120-second window with a
-10-second slide fans every event into 12 overlapping panes, we store
-streaming state off-heap in RocksDB and cap Kafka ingestion at 3,000
-offsets per 5-second trigger so burst traffic queues safely in Kafka
-without bloating executor memory.}
+\note{In the speed layer, raw 2-minute volume cannot tell a sudden surge
+from steady background sales. Comparing a 30-second short window against
+a 120-second long window gives a 10.9-times contrast on identical
+volume. Because a 120-second window sliding every 10 seconds updates 12
+overlapping panes per event, we store streaming state off-heap in
+RocksDB and cap Kafka reads at 3,000 events per 5-second trigger so
+burst traffic queues safely in Kafka.}
 \end{frame}
 
-\begin{frame}[fragile]{Fault isolation \& Lakehouse ACID reconciliation}
-\protect\phantomsection\label{fault-isolation-lakehouse-acid-reconciliation}
+\begin{frame}[fragile]{Handling bad data, crashes, and cancellations}
+\protect\phantomsection\label{handling-bad-data-crashes-and-cancellations}
 \phase{3 · Techniques \& why they fit}
 \begin{center}
 \diagram{lakehouse-acid}
@@ -390,30 +387,30 @@ without bloating executor memory.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Dirty inputs \& recovery:} Shared-schema DLQ isolates poison
-  JSON (at-most-once); checkpoints preserve query identity and dedup
-  across restarts.
+  \textbf{Bad JSON and worker crashes:} Corrupt records go to a
+  dead-letter topic (DLQ); Spark checkpoints keep deduplication state
+  after restarts.
 \item
-  \textbf{Dual cancellation model:} Matched pairs cancel to zero inside
-  open \textbf{120 s} windows; late cancels write durable Iceberg
-  \texttt{MERGE\ INTO} tombstones.
+  \textbf{Two-layer cancellation handling:} Cancels inside an open
+  \textbf{120 s} window subtract to zero; late cancels write durable
+  Iceberg \texttt{MERGE\ INTO} tombstones.
 \item
-  \textbf{ACID maintenance:} \texttt{VERSION\ AS\ OF} verifies snapshot
-  diffs; compaction merges small HDFS files while idempotent offset
-  bookmarks guard retries.
+  \textbf{Time-travel audits and compaction:} \texttt{VERSION\ AS\ OF}
+  checks cancelled rows; compaction merges small HDFS files while saved
+  offsets make retries safe.
 \end{itemize}
 
-\note{Real streams face poison payloads, duplicates, worker crashes, and
-cancellations arriving after a window closes. Corrupt records are routed
-to a dead-letter topic, while Structured Streaming checkpoints recover
-deduplication state and query identity after a kill-restart. For
-cancellations, in-window pairs cancel out to zero in RocksDB, whereas
-late cancellations are merged into Iceberg as terminal tombstones so
-replayed purchases can never resurrect a cancelled line.}
+\note{Real streams face corrupt payloads, duplicates, worker crashes,
+and cancellations arriving after a window closes. Corrupt records are
+sent to a dead-letter topic, while Structured Streaming checkpoints
+recover deduplication state and query continuity after a kill-restart.
+For cancellations, in-window pairs cancel out to zero in RocksDB,
+whereas late cancellations are written into Iceberg as permanent
+tombstones so replayed purchases can never bring back a cancelled line.}
 \end{frame}
 
-\begin{frame}[fragile]{Serving layer: atomic MongoDB rename \& IXSCAN}
-\protect\phantomsection\label{serving-layer-atomic-mongodb-rename-ixscan}
+\begin{frame}[fragile]{Serving layer: fast, safe updates without Spark}
+\protect\phantomsection\label{serving-layer-fast-safe-updates-without-spark}
 \phase{3 · Techniques \& why they fit}
 \begin{center}
 \diagram{user-freshness}
@@ -422,27 +419,25 @@ replayed purchases can never resurrect a cancelled line.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Zero torn reads:} Batch writes \textbf{4.12M} docs in
-  \textbf{5,000}-doc staged chunks, builds indexes, and promotes via
-  lease-locked atomic rename + readiness gate.
+  \textbf{No half-updated results:} Batch writes \textbf{4.12M} records
+  into a staging collection, builds indexes, then swaps it atomically in
+  MongoDB.
 \item
-  \textbf{Zero Spark at request time:} FastAPI blends at most
-  \textbf{40} candidates
-  (\(\alpha\hat{s}+\beta\widehat{\mathrm{PR}}+\gamma\hat{T}\)) using
-  compound B-tree \texttt{IXSCAN} lookups.
+  \textbf{Fast indexed reads:} FastAPI reads at most \textbf{40}
+  precomputed items via MongoDB indexes (\texttt{IXSCAN}) and blends
+  them (\(\alpha\hat{s}+\beta\widehat{\mathrm{PR}}+\gamma\hat{T}\)).
 \item
-  \textbf{Warm \& cold freshness:} Warm shoppers blend history, graph,
-  and trends (0.5 / 0.2 / 0.3); new shoppers receive live store surges
-  (0 / 0 / 1).
+  \textbf{Returning and new shoppers:} Returning shoppers blend history,
+  graph, and trends (0.5 / 0.2 / 0.3); new shoppers get live trends (0 /
+  0 / 1).
 \end{itemize}
 
 \note{Online serving never launches a Spark job. Batch writes all 4.12
 million recommendations into a staging collection in 5,000-document
-batches, builds and validates the compound B-tree index, promotes it via
-an atomic MongoDB rename under a publication lease, and flips the
-readiness gate. At request time, FastAPI executes indexed IXSCAN lookups
-to blend at most 20 personal items and 20 trending items, letting store
-surges shift top-20 rankings within seconds.}
+batches, builds and verifies the compound B-tree index, promotes it via
+an atomic MongoDB rename, and flips a readiness flag. At request time,
+FastAPI runs indexed IXSCAN lookups to blend at most 20 personal items
+and 20 trending items, so store surges shift rankings within seconds.}
 \end{frame}
 
 \begin{frame}{Real systems results on Apache Iceberg 1.12.0}
@@ -460,21 +455,21 @@ surges shift top-20 rankings within seconds.}
   \textbf{433 MB} spill on identical outputs.
 \item
   \textbf{Iceberg manifest pruning:} \textbf{108.6x less I/O} (141.9 MB
-  \(\rightarrow\) 1.31 MB, 67 \(\rightarrow\) 3 tasks), closing plain
-  Parquet's date-filter penalty.
+  \(\rightarrow\) 1.31 MB, 67 \(\rightarrow\) 3 tasks), eliminating
+  plain Parquet's date-filter penalty.
 \item
-  \textbf{Scale rigor \& stability:} At 795K rows broadcast gave no
-  gain; full \textbf{33.82M}-row run finished \textbf{9,170} tasks,
-  \textbf{0} failures, \textbf{9.7 GiB} peak RAM.
+  \textbf{Why testing at scale matters:} At 795K rows broadcast gave no
+  speedup; at \textbf{33.82M} rows all \textbf{9,170} tasks passed with
+  \textbf{0} failures in \textbf{9.7 GiB} peak RAM.
 \end{itemize}
 
 \note{Here are the live measurements on our Iceberg 1.12.0 cluster, all
 verified with SHA-256 identical outputs across three runs. Broadcasting
 small catalog dimensions cuts join runtime 7.10 times by removing 292
 megabytes of fact shuffle and 433 megabytes of spill, whereas at 795K
-rows broadcast gave no gain at all. On the right, Iceberg's manifest
-evaluator prunes 64 of 67 data files before opening a single Parquet
-footer. Across the full batch pipeline, all 9,170 Spark tasks succeeded
+rows broadcast gave no speedup at all. On the right, Iceberg's manifest
+evaluator skips 64 of 67 data files before opening a single Parquet
+footer. Across the full batch pipeline, all 9,170 Spark tasks finished
 with zero failures inside 9.7 GiB peak RAM.}
 \end{frame}
 
@@ -488,27 +483,27 @@ with zero failures inside 9.7 GiB peak RAM.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Multi-signal lift:} Stage-2 10-feature fusion reaches
-  \textbf{0.422 NDCG@10} (\textbf{+9.1\%} over personal frequency;
-  \textbf{0.542} on reorders).
+  \textbf{Combining signals improves ranking:} Stage-2 10-feature fusion
+  reaches \textbf{0.422 NDCG@10} (\textbf{+9.1\%} over personal
+  frequency; \textbf{0.542} on reorders).
 \item
-  \textbf{Long-tail discovery:} On unseen items, ALS matches global
+  \textbf{Discovering new products:} On unseen items, ALS matches global
   popularity (0.0265 vs.~0.0262) across \textbf{226x more products}
   (2,264 vs.~10).
 \item
-  \textbf{Honest evaluation scope:} Offline 5-arm ablation uses
-  historical popularity as a static trend proxy; live surge lift
-  requires online A/B testing.
+  \textbf{Evaluation limit:} Offline 5-arm ablation uses historical
+  popularity as a static trend proxy; live surge lift requires online
+  A/B testing.
 \end{itemize}
 
-\note{To confirm the distributed pipeline also improves the
-recommendation product, we evaluated all 131,209 held-out shoppers
-chronologically. Fusing all ten features improves NDCG@10 by 9.1 percent
+\note{To verify that the distributed pipeline also improves
+recommendations, we evaluated all 131,209 held-out shoppers
+chronologically. Combining all ten features lifts NDCG@10 by 9.1 percent
 over personal frequency and reaches 0.542 on repeat staples. On
 never-before-bought items, personal frequency drops to zero while ALS
 matches global popularity's accuracy across 226 times more distinct
-products, confirming that the collaborative and graph infrastructure
-delivers real discovery value.}
+products, proving the collaborative and graph models deliver real
+discovery value.}
 \end{frame}
 
 \begin{frame}[fragile]{Live 4-Tab Control Room walkthrough}
@@ -521,34 +516,34 @@ delivers real discovery value.}
 \tightlist
 \item
   \textbf{Tab 1 · Compute \& Plans:} Compare Iceberg join/scan plans and
-  fair \textbf{Spark vs.~Pandas} total RSS under an equal \textbf{2,048
-  MiB} cap.
+  fair \textbf{Spark vs.~Pandas} total memory under an equal
+  \textbf{2,048 MiB} cap.
 \item
-  \textbf{Tab 2 · Stream \& Recovery:} Run \textbf{660} dirty/dup
+  \textbf{Tab 2 · Stream \& Recovery:} Run \textbf{660} bad/duplicate
   records, \textbf{400} cancel pairs, a \textbf{12.2K} burst, and a
-  \textbf{kill-restart} (query identity + 20 replays suppressed).
+  \textbf{kill-restart} (same query continues, 20 replays ignored).
 \item
   \textbf{Tab 3 · Lakehouse ACID:} Sync Kafka into Iceberg, inspect
-  \textbf{\texttt{VERSION\ AS\ OF}} cancellation tombstones, and run
+  \textbf{\texttt{VERSION\ AS\ OF}} cancel tombstones, and run
   \textbf{small-file compaction}.
 \item
   \textbf{Tab 4 · Lambda Serving:} Run the 30-call MongoDB
-  \textbf{\texttt{IXSCAN}} probe and inject a \textbf{+1,000} surge to
-  shift warm and Cold User \textbf{999999999} ranks.
+  \textbf{\texttt{IXSCAN}} check and inject a \textbf{+1,000} surge to
+  shift returning and new shopper (\textbf{999999999}) ranks.
 \end{enumerate}
 
 \vspace{0.45em}
-\sources{Shared-cluster admission control reserves 2 cores for streaming + 2 cores for ad-hoc jobs (HTTP 409 Conflict prevents overlapping runs).}
+\sources{Shared-cluster admission control reserves 2 cores for streaming + 2 cores for ad-hoc jobs (HTTP 409 Conflict blocks overlapping runs).}
 
-\note{Let us now switch live to the browser Control Room and execute all
-four tabs in order: physical plans and fair RSS under equal memory caps,
-streaming resilience and checkpoint recovery, Iceberg ACID time-travel
-and compaction, and live MongoDB IXSCAN serving under a +1,000-event
-demand surge.}
+\note{Let us now switch live to the browser Control Room and run all
+four tabs in order: physical plans and fair memory comparison, streaming
+resilience and checkpoint recovery, Iceberg ACID time-travel and
+compaction, and live MongoDB IXSCAN serving under a +1,000-event demand
+surge.}
 \end{frame}
 
-\begin{frame}{Conclusion: respecting the real unit of work}
-\protect\phantomsection\label{conclusion-respecting-the-real-unit-of-work}
+\begin{frame}{Conclusion: scaling recommendations within 15 GiB}
+\protect\phantomsection\label{conclusion-scaling-recommendations-within-15-gib}
 \phase{5 · Conclusion}
 
 \vspace{0.35em}
@@ -556,38 +551,39 @@ demand surge.}
 \begin{itemize}
 \tightlist
 \item
-  \textbf{Start from data skew, not raw row counts:} One basket line
-  explodes into dozens of graph pairs; one stream event spans
-  \textbf{12} sliding panes.
+  \textbf{Measure real work, not raw row counts:} Large baskets explode
+  into millions of pairs; sliding windows replicate each stream event
+  across \textbf{12} panes.
 \item
-  \textbf{Bound work before adding hardware:} Candidate capping
-  (\(\le 90\)), clustered writers (\textbf{1/task}), and RDD cleanup
-  keep \textbf{33.82M} rows inside \textbf{15 GiB}.
+  \textbf{Cap work before adding hardware:} \textbf{90}-item candidate
+  caps, \textbf{1-writer/task} sorted writes, and RDD cleanup keep
+  \textbf{33.82M} rows inside \textbf{15 GiB}.
 \item
-  \textbf{Verify physical plans at scale:} Broadcast won \textbf{7.10x}
-  at 32.4M rows after failing at 795K; Iceberg manifests cut 7-day I/O
-  \textbf{108.6x}.
+  \textbf{Test physical plans at full scale:} Broadcast joins won
+  \textbf{7.10x} at 32.4M rows after showing no gain at 795K; Iceberg
+  manifests cut 7-day reads \textbf{108.6x}.
 \item
-  \textbf{Separate every state owner:} Container restart \(\neq\)
-  checkpoint recovery \(\neq\) Kafka lag drain \(\neq\) Iceberg
-  tombstone \(\neq\) atomic serving swap.
+  \textbf{Keep each system responsible for one job:} Kafka buffers
+  bursts, Spark checkpoints recover streams, Iceberg stores durable
+  history, and MongoDB serves indexed reads.
 \end{itemize}
 
 \vspace{0.45em}
 \sources{Scope: deterministic synthetic replay timestamps on one 4-core / 15 GiB host; every control scales directly to multi-node YARN/K8s clusters.}
 
-\note{To wrap up: the central Big-Data lesson from this project is
-respecting the real unit of work. Raw row counts hide quadratic graph
-pairs, 12 overlapping stream panes, and 60 open Parquet writers. By
-bounding expansion early, validating physical execution plans at real
-scale, and separating each state owner cleanly, our full 33.82M-row
-Lambda and Iceberg pipeline runs deterministically inside 15 GiB with
-zero failures. Thank you, and we welcome your questions.}
+\note{To conclude: scaling a recommendation system on bounded hardware
+comes down to controlling the real unit of work. Raw row counts hide
+quadratic graph pairs, 12 overlapping stream panes, and 60 open Parquet
+writers. By bounding expansion early, validating physical execution
+plans at full scale, and keeping each storage and compute system focused
+on one clear role, our full 33.82M-row Lambda and Iceberg pipeline runs
+deterministically inside 15 GiB with zero failures. Thank you, and we
+welcome your questions.}
 \end{frame}
 
-\begin{frame}{Backup: exact 15 GiB zero-swap memory budget}
-\protect\phantomsection\label{backup-exact-15-gib-zero-swap-memory-budget}
-\phase{Backup · Supporting detail}
+\begin{frame}{Exact 15 GiB zero-swap memory budget}
+\protect\phantomsection\label{exact-15-gib-zero-swap-memory-budget}
+\phase{Appendix · Reference}
 \begingroup\footnotesize
 \renewcommand{\arraystretch}{1.15}
 \begin{center}
@@ -608,9 +604,9 @@ Active Batch Spark job & 4,352 MiB & 1,280 MiB driver + $2 \times 1{,}536$ MiB e
 \endgroup
 \end{frame}
 
-\begin{frame}{Backup: design alternatives \& trade-offs}
-\protect\phantomsection\label{backup-design-alternatives-trade-offs}
-\phase{Backup · Supporting detail}
+\begin{frame}{Design alternatives and trade-offs}
+\protect\phantomsection\label{design-alternatives-and-trade-offs}
+\phase{Appendix · Reference}
 \begingroup\scriptsize
 \renewcommand{\arraystretch}{1.15}
 \begin{center}
@@ -618,55 +614,55 @@ Active Batch Spark job & 4,352 MiB & 1,280 MiB driver + $2 \times 1{,}536$ MiB e
 \toprule
 \textbf{Layer} & \textbf{Selected} & \textbf{Alternative} & \textbf{Engineering reason}\\
 \midrule
-Architecture & Lambda + Iceberg & Pure Kappa & Global 10-pass ALS \& PageRank need batch snapshots\\
+Architecture & Lambda + Iceberg & Pure Kappa & Global 10-pass ALS \& PageRank need fixed batch snapshots\\
 Table format & Iceberg (\texttt{HadoopCatalog}) & Plain Parquet / REST & Fixes 22.25$\times$ scan gap \& adds \texttt{MERGE INTO}; REST for multi-writer prod\\
 Stream state & RocksDB off-heap & JVM Heap state & Avoids GC pauses/OOMs across 12 panes in 768 MiB\\
 Stage-2 ML & L2 Logistic Regression & GBDT / Neural & Single-pass distributed convex fit; zero driver collect\\
-Serving & Staged rename + \texttt{IXSCAN} & Upserts / Spark & Zero torn reads; millisecond indexed lookups\\
+Serving & Staged swap + \texttt{IXSCAN} & Upserts / Spark & No partial reads; millisecond indexed lookups\\
 \bottomrule
 \end{tabular}
 \end{center}
 \endgroup
 \end{frame}
 
-\begin{frame}{Backup: 4-model overall \& 5-arm weight sensitivity}
-\protect\phantomsection\label{backup-4-model-overall-5-arm-weight-sensitivity}
-\phase{Backup · Supporting detail}
+\begin{frame}{Four-model comparison and weight sensitivity}
+\protect\phantomsection\label{four-model-comparison-and-weight-sensitivity}
+\phase{Appendix · Reference}
 \begin{center}
 \includegraphics[width=.94\linewidth,height=.49\textheight,keepaspectratio]{latex/figures/model-ablation.pdf}
 \end{center}
 
-Offline ablation substitutes historical global popularity as a static
-trend proxy; live trend lift requires online causal testing.
+Offline ablation uses historical global popularity as a static trend
+proxy; live trend lift requires online causal testing.
 \end{frame}
 
-\begin{frame}{Backup: strict chronological split (zero leakage)}
-\protect\phantomsection\label{backup-strict-chronological-split-zero-leakage}
-\phase{Backup · Supporting detail}
+\begin{frame}{Strict chronological split (zero leakage)}
+\protect\phantomsection\label{strict-chronological-split-zero-leakage}
+\phase{Appendix · Reference}
 \begin{center}
 \diagram{temporal-split}
 \end{center}
 
-The official held-out evaluation split (\textbf{1.38M} rows,
-\textbf{131,209} users) is never touched during feature extraction, ALS,
-graph, or ranker training.
+The held-out evaluation split (\textbf{1.38M} rows, \textbf{131,209}
+users) is never touched during feature extraction, ALS, graph, or ranker
+training.
 \end{frame}
 
-\begin{frame}{Backup: five independent fault boundaries}
-\protect\phantomsection\label{backup-five-independent-fault-boundaries}
-\phase{Backup · Supporting detail}
+\begin{frame}{Five independent fault boundaries}
+\protect\phantomsection\label{five-independent-fault-boundaries}
+\phase{Appendix · Reference}
 \begin{center}
 \diagram{recovery}
 \end{center}
 
-Checkpoints protect query identity and dedup; driver DLQ re-reads are
-documented at-most-once; Iceberg tombstones persist post-window
+Checkpoints preserve stream identity and deduplication; driver DLQ
+re-reads are documented at-most-once; Iceberg tombstones persist late
 cancellations.
 \end{frame}
 
-\begin{frame}{Backup: 8-pod single-host Kubernetes topology}
-\protect\phantomsection\label{backup-8-pod-single-host-kubernetes-topology}
-\phase{Backup · Supporting detail}
+\begin{frame}{Single-host Kubernetes deployment topology}
+\protect\phantomsection\label{single-host-kubernetes-deployment-topology}
+\phase{Appendix · Reference}
 \begin{center}
 \diagram{kubernetes}
 \end{center}
@@ -677,7 +673,7 @@ orchestration and all six sequential pipeline stages on Minikube.
 
 \begin{frame}{Selected references}
 \protect\phantomsection\label{selected-references}
-\phase{Backup · Supporting detail}
+\phase{Appendix · Reference}
 
 \begin{itemize}
 \tightlist
