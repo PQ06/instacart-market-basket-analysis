@@ -22,6 +22,7 @@
     recoveryPollTimer: null,
     stressPollTimer: null,
     lakehouseTimer: null,
+    hdfsFailoverPollTimer: null,
     rushInFlight: false,
     rushObserved: false,
     rushTargetPid: null,
@@ -105,7 +106,10 @@
           refreshStreaming();
           refreshDlqInspector();
         }
-        if (target === "lakehouse") refreshLakehouseStatus();
+        if (target === "lakehouse") {
+          refreshLakehouseStatus();
+          refreshHdfsFailover();
+        }
         if (target === "serving") serveHybridUser();
       });
     });
@@ -1253,6 +1257,150 @@
     }
   }
 
+  function renderHdfsFailover(data) {
+    const box = $("hdfs-failover-box");
+    const btn = $("btn-hdfs-failover");
+    const pill = $("hdfs-health-pill");
+    if (!box || !data) return;
+
+    const topo = data.topology || {};
+    const live = Number(topo.live_datanodes ?? 0);
+    const dead = Number(topo.dead_datanodes ?? 0);
+    const under = Number(topo.under_replicated_blocks ?? 0);
+    const missing = Number(topo.missing_blocks ?? 0);
+    const rep = topo.replication_factor;
+
+    if ($("hdfs-kpi-live")) {
+      $("hdfs-kpi-live").textContent = topo.reachable ? `${live} / ${Math.max(live + dead, 2)}` : "Offline";
+      const liveNames = (topo.live_nodes || []).join(", ") || "none";
+      const deadTxt = dead > 0 ? ` · ${dead} dead (${(topo.dead_nodes || []).join(", ")})` : " (0 dead)";
+      $("hdfs-kpi-live-sub").textContent = topo.reachable ? `${liveNames}${deadTxt}` : "NameNode JMX unreachable";
+    }
+    if ($("hdfs-kpi-rep")) {
+      $("hdfs-kpi-rep").textContent = rep ? `${rep}×` : "—";
+      $("hdfs-kpi-rep-sub").textContent = rep ? `dfs.replication=${rep} across Iceberg warehouse` : "Waiting for warehouse probe";
+    }
+    if ($("hdfs-kpi-under")) {
+      $("hdfs-kpi-under").textContent = topo.reachable ? fmtNum(under) : "—";
+      $("hdfs-kpi-under-sub").textContent = topo.reachable
+        ? `NameNode JMX block health (${fmtNum(missing)} missing)`
+        : "NameNode JMX unreachable";
+    }
+    if (pill) {
+      if (!topo.reachable) {
+        pill.textContent = "Offline";
+        pill.className = "pill pill-bad";
+      } else if (data.running) {
+        pill.textContent = "Drilling…";
+        pill.className = "pill pill-warn";
+      } else if (live >= 2 && dead === 0 && under === 0 && missing === 0) {
+        pill.textContent = `Healthy · ${live}/2`;
+        pill.className = "pill pill-ok";
+      } else {
+        pill.textContent = `Degraded · ${live}/2`;
+        pill.className = "pill pill-warn";
+      }
+    }
+
+    const activeOwner = data.control_plane?.active_owner;
+    const lockedByOther = Boolean(activeOwner && activeOwner !== "hdfs_failover");
+    if (btn) {
+      btn.disabled = data.running || !data.available || lockedByOther || (data.phase === "idle" && topo.reachable && live < 2);
+      btn.textContent = data.running ? "Running failover drill…" : "Run DataNode failover drill";
+    }
+
+    const scopeHtml = `<p class="muted small-note" style="margin-top:0.4rem;">Scope: proves single-DataNode container failover on one host; host/rack fault tolerance requires multi-host DataNodes (<code>dfs.replication=3</code>) and NameNode HA.</p>`;
+
+    if (!data.available && data.phase === "unavailable") {
+      box.innerHTML = `<p class="muted" style="margin:0">Unavailable in this deployment. Failover control requires WebHDFS and an explicitly owned Docker <code>datanode-2</code> container; live read-only topology KPIs remain active above.</p>${scopeHtml}`;
+      return;
+    }
+
+    const phaseOrder = { idle: -1, baseline: 0, stopping: 1, reading: 2, reviving: 3, completed: 4 };
+    const failedIdx = phaseOrder[data.failed_phase] ?? -1;
+    const phaseIdx = data.phase === "failed" ? failedIdx : (phaseOrder[data.phase] ?? -1);
+    const stepLabels = ["1. Baseline (2/2)", "2. Stop datanode-2", "3. Live Read Proof", "4. Revive & Heal"];
+    const stepperHtml = `<div class="recovery-stepper">${stepLabels.map((lbl, idx) => {
+      let cls = "";
+      if (data.phase === "failed" && idx === failedIdx) cls = "failed";
+      else if (phaseIdx > idx) cls = "done";
+      else if (phaseIdx === idx) cls = "active";
+      return `<div class="rec-step ${cls}">${esc(lbl)}</div>`;
+    }).join("")}</div>`;
+
+    if (data.phase === "idle") {
+      const preflightNote = topo.reachable && live < 2
+        ? `<p class="small-note" style="color:var(--warn);font-weight:700;margin-top:0.35rem;">Topology is currently degraded (${live}/2 live). Restore both DataNodes before starting the failover drill.</p>`
+        : `<p class="muted small-note" style="margin-top:0.35rem;">Stops <code>datanode-2</code>, waits for NameNode dead detection (~15s), reads an Iceberg Parquet file directly from the surviving replica with SHA-256 verification, then revives <code>datanode-2</code> to 2/2.</p>`;
+      box.innerHTML = `${stepperHtml}${preflightNote}${scopeHtml}`;
+      return;
+    }
+
+    const ev = data.evidence || {};
+    const degOk = Boolean(ev.degraded_confirmed);
+    const readOk = Boolean(ev.checksum_match);
+    const healOk = Boolean(ev.healed_confirmed);
+    const bytesTxt = ev.degraded_bytes ? fmtBytes(ev.degraded_bytes) : "—";
+    const hostTxt = ev.degraded_served_by || "surviving replica";
+    box.innerHTML = `
+      ${stepperHtml}
+      <div class="replay-head"><strong>${esc(data.phase.toUpperCase())}</strong><span>${Number(data.elapsed_seconds).toFixed(1)}s</span></div>
+      <div class="verdict-grid">
+        <div class="verdict-card ${degOk ? "ok" : ""}"><span>Degraded Topology</span><strong>${degOk ? `${ev.degraded_live_datanodes} / 2 Live · ${ev.degraded_dead_datanodes} Dead` : "Waiting…"}</strong></div>
+        <div class="verdict-card ${readOk ? "ok" : ""}"><span>Surviving Iceberg Read</span><strong>${readOk ? `${esc(hostTxt)} · ${bytesTxt} · 0 errors` : "Waiting…"}</strong></div>
+        <div class="verdict-card ${healOk ? "ok" : ""}"><span>Post-Revival Health</span><strong>${healOk ? `${ev.post_live_datanodes} / 2 Live · ${fmtNum(ev.post_under_replicated_blocks)} under-rep` : "Waiting…"}</strong></div>
+      </div>
+      ${data.error ? `<p class="small-note" style="color:var(--danger);font-weight:700;margin-top:0.35rem;">${esc(data.error)}</p>` : ""}
+      ${ev.revival_error ? `<p class="small-note" style="color:var(--danger);font-weight:700;margin-top:0.25rem;">Safety revival error: ${esc(ev.revival_error)}</p>` : ""}
+      ${scopeHtml}
+      <details class="evidence-details"><summary>Failover log, NameNode topology &amp; Parquet read receipt</summary>
+        <pre class="crash-log" style="margin-top:0.4rem;">${esc((data.logs || []).join("\n"))}</pre>
+        ${ev.target_path ? `<p class="small-note" style="margin-top:0.35rem;">Probe file: <code>${esc(ev.target_path)}</code><br>Baseline SHA-256: <code>${esc(String(ev.baseline_sha256 || "").slice(0, 16))}</code> · Degraded SHA-256: <code>${esc(String(ev.degraded_sha256 || "").slice(0, 16))}</code></p>` : ""}
+      </details>`;
+  }
+
+  async function refreshHdfsFailover() {
+    try {
+      const data = await apiGet("/api/v1/lakehouse/hdfs-failover");
+      renderHdfsFailover(data);
+      if (data.running && !state.hdfsFailoverPollTimer) {
+        state.hdfsFailoverPollTimer = setInterval(async () => {
+          try {
+            const cur = await apiGet("/api/v1/lakehouse/hdfs-failover");
+            renderHdfsFailover(cur);
+            refreshClusterStatus();
+            if (!cur.running) {
+              clearInterval(state.hdfsFailoverPollTimer);
+              state.hdfsFailoverPollTimer = null;
+              refreshLakehouseStatus();
+            }
+          } catch {
+            clearInterval(state.hdfsFailoverPollTimer);
+            state.hdfsFailoverPollTimer = null;
+          }
+        }, 1000);
+      }
+    } catch (err) {
+      if ($("hdfs-failover-box")) $("hdfs-failover-box").innerHTML = `<span class="muted">HDFS failover endpoint unavailable: ${esc(err.message)}</span>`;
+    }
+  }
+
+  async function triggerHdfsFailover() {
+    const btn = $("btn-hdfs-failover");
+    if (btn?.disabled) return;
+    if (btn) { btn.disabled = true; btn.textContent = "Starting failover drill…"; }
+    try {
+      const data = await apiRequest("/api/v1/lakehouse/hdfs-failover", { method: "POST" });
+      renderHdfsFailover(data);
+      refreshHdfsFailover();
+      refreshClusterStatus();
+    } catch (err) {
+      if ($("hdfs-failover-box")) $("hdfs-failover-box").innerHTML = `<span class="muted">HDFS failover blocked/failed: ${esc(err.message)}</span>`;
+      if (btn) { btn.disabled = false; btn.textContent = "Run DataNode failover drill"; }
+      refreshClusterStatus();
+    }
+  }
+
   /* ---------------- TAB 4: LAMBDA SERVING & GRAPH ---------------- */
 
   function renderGraphScaleBanner() {
@@ -1760,8 +1908,12 @@
       refreshLakehouseStatus();
     });
     $("btn-dlq-refresh")?.addEventListener("click", refreshDlqInspector);
-    $("btn-lakehouse-refresh")?.addEventListener("click", refreshLakehouseStatus);
+    $("btn-lakehouse-refresh")?.addEventListener("click", () => {
+      refreshLakehouseStatus();
+      refreshHdfsFailover();
+    });
     $("btn-lakehouse-maintain")?.addEventListener("click", triggerLakehouseMaintain);
+    $("btn-hdfs-failover")?.addEventListener("click", triggerHdfsFailover);
     $("btn-serving-probe")?.addEventListener("click", runServingProbe);
     $("btn-random-user")?.addEventListener("click", pickRandomShopper);
     $("btn-cold-user")?.addEventListener("click", () => {
@@ -1859,6 +2011,7 @@
         refreshClusterStatus(),
         refreshDlqInspector(),
         refreshLakehouseStatus(),
+        refreshHdfsFailover(),
       ]);
       if (users.length) await serveHybridUser(users[0]);
     } catch (err) {

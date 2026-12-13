@@ -801,6 +801,12 @@ th {
   color: var(--warn);
 }
 
+.rec-step.failed {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
 .dlq-bad-token {
   background: #fee2e2;
   color: #991b1b;

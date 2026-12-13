@@ -33,11 +33,14 @@ def _webhdfs_read_text(webhdfs_url: str, hdfs_path: str, timeout: float = 3.0) -
     base = webhdfs_url.rstrip("/")
     rel = "/" + hdfs_path.lstrip("/")
     url = f"{base}/webhdfs/v1{rel}?op=OPEN"
-    try:
-        with urlopen(url, timeout=timeout) as resp:
-            return resp.read(2 * 1024 * 1024).decode("utf-8")
-    except (HTTPError, URLError, OSError, ValueError):
-        return None
+    for attempt in range(2):
+        try:
+            with urlopen(url, timeout=timeout) as resp:
+                return resp.read(2 * 1024 * 1024).decode("utf-8")
+        except (HTTPError, URLError, OSError, ValueError):
+            if attempt == 0:
+                time.sleep(0.2)
+    return None
 
 
 _CURATED_TABLE_PROPS = frozenset({

@@ -310,15 +310,17 @@ def start_live_demo(*, rebuild: bool = False) -> None:
     port = 18000
 
     _ensure_full_dataset_prepared(scatter_weeks)
-    for subdir in ("namenode", "datanode", "mongodb"):
+    for subdir in ("namenode", "datanode", "datanode2", "mongodb"):
         (ROOT / ".docker-state" / subdir).mkdir(parents=True, exist_ok=True)
     stop_live_demo(down_compose=False)
     try:
         run(["docker", "compose", "build", "spark-master"])
         run(["docker", "build", "--target", "api", "-t", LIVE_API_IMAGE, "."])
-        run(["docker", "compose", "up", "-d", "--wait", "kafka", "namenode", "datanode", "spark-master", "spark-worker", "spark-worker-2", "mongodb"])
+        run(["docker", "compose", "up", "-d", "--wait", "kafka", "namenode", "datanode", "datanode-2", "spark-master", "spark-worker", "spark-worker-2", "mongodb"])
         compose = json.loads(run(["docker", "compose", "config", "--format", "json"], capture=True).stdout)
         network = compose["networks"]["default"]["name"]
+        dn2_cid = run(["docker", "compose", "ps", "-q", "datanode-2"], capture=True).stdout.strip()
+        dn2_name = run(["docker", "inspect", "--format", "{{.Name}}", dn2_cid], capture=True).stdout.strip().lstrip("/") if dn2_cid else ""
 
         need_batch = rebuild or not _active_run_is_ready(run_id)
         if need_batch:
@@ -375,6 +377,22 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "--model-version", f"als-{run_id}", "--graph-version", f"graph-{run_id}",
                 ]
             )
+        run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfsadmin", "-safemode", "wait"])
+        # Idempotently enforce 2x block replication on existing /instacart state without touching batch outputs.
+        jmx_raw = run(
+            ["docker", "compose", "exec", "-T", "namenode", "curl", "-sf", "http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState"],
+            capture=True, check=False,
+        ).stdout
+        live_dns = 0
+        if jmx_raw:
+            try:
+                beans = json.loads(jmx_raw).get("beans") or []
+                live_dns = int(beans[0].get("NumLiveDataNodes") or 0) if beans else 0
+            except (ValueError, KeyError, TypeError):
+                live_dns = 0
+        has_instacart = run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-test", "-d", "/instacart"], check=False).returncode == 0
+        if live_dns >= 2 and has_instacart:
+            run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-setrep", "-R", "-w", "2", "/instacart"])
         run(
             [
                 "docker", "compose", "exec", "-T", "mongodb", "mongosh", "--quiet", "instacart", "--eval",
@@ -439,6 +457,7 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                 "-e", f"MODULE4D_KAFKA_DLQ_TOPIC={streaming_cfg['dlq_topic']}",
                 "-e", "MODULE4D_SPARK_MASTER=spark://spark-master:7077",
                 "-e", f"MODULE4D_STREAM_CONTAINER={LIVE_STREAM_CONTAINER}",
+                *(["-e", f"MODULE4D_HDFS_FAILOVER_CONTAINER={dn2_name}"] if dn2_name else []),
                 "-e", "MODULE4D_SPARK_MASTER_UI=http://spark-master:8080/",
                 "-e", "MODULE4D_WEBHDFS_URL=http://namenode:9870",
                 LIVE_API_IMAGE, "uvicorn", "src.module4.dashboard.api:create_app", "--factory",

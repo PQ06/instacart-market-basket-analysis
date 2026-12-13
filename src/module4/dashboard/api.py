@@ -46,6 +46,7 @@ from .evidence import (
     read_orders_distribution,
 )
 from .lakehouse import LakehouseMaintainRunner, read_lakehouse_tables_status
+from .hdfs_failover import HdfsFailoverRunner
 from .engine_benchmark import EngineBenchmarkRunner
 from .checkpoint_recovery import CheckpointRecoveryRunner
 from .stress_wave import StressWaveRunner
@@ -80,6 +81,7 @@ from .schemas import (
     EvidenceResponse,
     GraphNeighborsResponse,
     HealthResponse,
+    HdfsFailoverResponse,
     HybridServeResponse,
     LakehouseMaintainResponse,
     LakehouseTablesResponse,
@@ -149,6 +151,10 @@ def create_app(
             spark_master_ui_url=app.state.api_config.spark_master_ui_url,
             kafka_bootstrap=app.state.api_config.kafka_bootstrap_servers,
             kafka_topic=app.state.api_config.kafka_topic,
+        )
+        app.state.hdfs_failover_runner = HdfsFailoverRunner(
+            webhdfs_url=app.state.api_config.webhdfs_url,
+            target_container=app.state.api_config.hdfs_failover_container,
         )
 
         def _init_db_runners(db_handle: Any) -> None:
@@ -861,6 +867,8 @@ def create_app(
             return "checkpoint_recovery"
         if state.lakehouse_maintain_runner.snapshot().get("running"):
             return "lakehouse_maintain"
+        if state.hdfs_failover_runner.is_running():
+            return "hdfs_failover"
         return None
 
     def _control_plane_snapshot(request: Request) -> dict[str, Any]:
@@ -874,6 +882,7 @@ def create_app(
                 "benchmark_engines": True,
                 "checkpoint_recovery": request.app.state.checkpoint_recovery_runner.is_available(),
                 "lakehouse_maintain": bool(settings.kafka_bootstrap_servers),
+                "hdfs_failover": request.app.state.hdfs_failover_runner.is_available(),
             },
         )
 
@@ -1095,6 +1104,40 @@ def create_app(
                 snapshot = request.app.state.checkpoint_recovery_runner.start()
             except RuntimeError as exc:
                 return _error(request, 503, "checkpoint_recovery_unavailable", str(exc))
+        snapshot["observed_at"] = datetime.now(timezone.utc)
+        snapshot["control_plane"] = _control_plane_snapshot(request)
+        return snapshot
+
+    @app.get(
+        "/api/v1/lakehouse/hdfs-failover",
+        response_model=HdfsFailoverResponse,
+        tags=["control-room"],
+    )
+    def hdfs_failover_status(request: Request) -> dict[str, Any]:
+        snapshot = request.app.state.hdfs_failover_runner.snapshot()
+        snapshot["observed_at"] = datetime.now(timezone.utc)
+        snapshot["control_plane"] = _control_plane_snapshot(request)
+        return snapshot
+
+    @app.post(
+        "/api/v1/lakehouse/hdfs-failover",
+        response_model=HdfsFailoverResponse,
+        responses={409: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        tags=["control-room"],
+    )
+    def trigger_hdfs_failover(request: Request) -> dict[str, Any] | JSONResponse:
+        with request.app.state.exclusive_launch_lock:
+            blocked = _admission_error(
+                request,
+                "hdfs_failover",
+                available=request.app.state.hdfs_failover_runner.is_available(),
+            )
+            if blocked is not None:
+                return blocked
+            try:
+                snapshot = request.app.state.hdfs_failover_runner.start()
+            except RuntimeError as exc:
+                return _error(request, 503, "hdfs_failover_unavailable", str(exc))
         snapshot["observed_at"] = datetime.now(timezone.utc)
         snapshot["control_plane"] = _control_plane_snapshot(request)
         return snapshot

@@ -291,8 +291,8 @@
       <div class="scenario-intro">
         <span class="scenario-number">03</span>
         <div>
-          <h2>Store 33.8M rows cleanly, reconcile cancels, and stop small-file bloat.</h2>
-          <p>Merge incremental Kafka purchases and terminal cancellations into Apache Iceberg, verify ACID time-travel diffs, and binpack small Parquet files.</p>
+          <h2>Store 33.8M rows with ACID snapshots and survive a DataNode loss.</h2>
+          <p>Merge Kafka purchases and cancel tombstones into Apache Iceberg, compact small Parquet files, and verify live Iceberg reads survive a DataNode stop under 2× HDFS block replication.</p>
         </div>
       </div>
 
@@ -331,6 +331,37 @@
           </div>
         </div>
         <div id="lakehouse-sync-box" class="proof-box">Ready to sync live Kafka purchases and cancellations into Iceberg and compact small files.</div>
+      </article>
+
+      <article class="panel hero-recovery">
+        <div class="panel-head">
+          <div>
+            <h2>HDFS replication &amp; DataNode failover drill</h2>
+            <p class="muted">Stop <code>datanode-2</code> while <code>dfs.replication=2</code>, read real Iceberg Parquet bytes from the surviving replica, then restore full replication.</p>
+          </div>
+          <div class="controls-inline">
+            <span id="hdfs-health-pill" class="pill pill-muted">Checking HDFS…</span>
+            <button type="button" id="btn-hdfs-failover" class="btn btn-warn btn-sm">Run DataNode failover drill</button>
+          </div>
+        </div>
+        <div class="kpi-grid kpi-grid-3" style="margin-bottom:0.65rem;">
+          <div class="kpi-card kpi-compact">
+            <span class="kpi-label">Live DataNodes</span>
+            <strong id="hdfs-kpi-live" class="kpi-value">—</strong>
+            <span id="hdfs-kpi-live-sub" class="kpi-sub">NameNode JMX topology</span>
+          </div>
+          <div class="kpi-card kpi-compact">
+            <span class="kpi-label">Block Replication</span>
+            <strong id="hdfs-kpi-rep" class="kpi-value">—</strong>
+            <span id="hdfs-kpi-rep-sub" class="kpi-sub">Active Iceberg warehouse factor</span>
+          </div>
+          <div class="kpi-card kpi-compact">
+            <span class="kpi-label">Under-replicated Blocks</span>
+            <strong id="hdfs-kpi-under" class="kpi-value">—</strong>
+            <span id="hdfs-kpi-under-sub" class="kpi-sub">NameNode JMX block health</span>
+          </div>
+        </div>
+        <div id="hdfs-failover-box" class="proof-box">Checking HDFS replication topology…</div>
       </article>
 
       <div class="two-col">

@@ -190,3 +190,6 @@ dashboard:
       lakehouse_maintain:
         label: "Iceberg sync/compaction"
         class: "cluster_exclusive"
+      hdfs_failover:
+        label: "HDFS DataNode failover drill"
+        class: "cluster_exclusive"

@@ -46,7 +46,12 @@ services:
     environment:
       CLUSTER_NAME: instacart
       CORE_CONF_fs_defaultFS: "hdfs://namenode:8020"
-      HDFS_CONF_dfs_replication: "1"
+      HDFS_CONF_dfs_replication: "2"
+      HDFS_CONF_dfs_heartbeat_interval: "1"
+      HDFS_CONF_dfs_namenode_heartbeat_recheck___interval: "2000"
+      HDFS_CONF_dfs_namenode_stale_datanode_interval: "6000"
+      HDFS_CONF_dfs_namenode_avoid_read_stale_datanode: "true"
+      HDFS_CONF_dfs_namenode_avoid_write_stale_datanode: "true"
       HDFS_CONF_dfs_webhdfs_enabled: "true"
       HDFS_CONF_dfs_namenode_webhdfs_allowed_hosts: "*"
       HADOOP_OPTIONAL_TOOLS: hadoop-azure
@@ -66,7 +71,8 @@ services:
       - "9864:9864"
     environment:
       CORE_CONF_fs_defaultFS: "hdfs://namenode:8020"
-      HDFS_CONF_dfs_replication: "1"
+      HDFS_CONF_dfs_replication: "2"
+      HDFS_CONF_dfs_heartbeat_interval: "1"
       HDFS_CONF_dfs_datanode_webhdfs_enabled: "true"
       SERVICE_PRECONDITION: "namenode:9870"
       HADOOP_HEAPSIZE_MAX: "512m"
@@ -77,6 +83,29 @@ services:
       retries: 30
     volumes:
       - ./.docker-state/datanode:/hadoop/dfs/data
+
+  datanode-2:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    hostname: datanode-2
+    ports:
+      - "9865:9864"
+    environment:
+      CORE_CONF_fs_defaultFS: "hdfs://namenode:8020"
+      HDFS_CONF_dfs_replication: "2"
+      HDFS_CONF_dfs_heartbeat_interval: "1"
+      HDFS_CONF_dfs_datanode_webhdfs_enabled: "true"
+      SERVICE_PRECONDITION: "namenode:9870"
+      HADOOP_HEAPSIZE_MAX: "512m"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9864/"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./.docker-state/datanode2:/hadoop/dfs/data
 
   spark-master:
     build:
@@ -98,6 +127,8 @@ services:
       namenode:
         condition: service_healthy
       datanode:
+        condition: service_healthy
+      datanode-2:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/json/')"]

@@ -510,3 +510,32 @@ class LakehouseMaintainResponse(StrictResponse):
     logs: list[StrictStr]
     control_plane: dict[str, Any] | None = None
     observed_at: datetime
+
+
+class HdfsTopologySnapshot(StrictResponse):
+    reachable: StrictBool
+    live_datanodes: StrictInt = Field(ge=0)
+    dead_datanodes: StrictInt = Field(ge=0)
+    stale_datanodes: StrictInt = Field(ge=0)
+    live_nodes: list[StrictStr]
+    dead_nodes: list[StrictStr]
+    under_replicated_blocks: StrictInt = Field(ge=0)
+    missing_blocks: StrictInt = Field(ge=0)
+    blocks_total: StrictInt = Field(ge=0)
+    replication_factor: StrictInt | None = Field(default=None, ge=1)
+
+
+class HdfsFailoverResponse(StrictResponse):
+    available: StrictBool
+    running: StrictBool
+    phase: Literal["idle", "baseline", "stopping", "reading", "reviving", "completed", "failed", "unavailable"]
+    failed_phase: StrictStr | None = None
+    progress_pct: StrictInt = Field(ge=0, le=100)
+    target_container: StrictStr
+    elapsed_seconds: FiniteFloat = Field(ge=0)
+    error: StrictStr | None = None
+    logs: list[StrictStr]
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    topology: HdfsTopologySnapshot
+    control_plane: dict[str, Any] | None = None
+    observed_at: datetime

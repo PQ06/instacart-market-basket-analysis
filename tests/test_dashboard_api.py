@@ -372,6 +372,7 @@ def test_openapi_routes_and_no_wildcard_cors():
         "/api/v1/stream/dlq",
         "/api/v1/lakehouse/tables",
         "/api/v1/lakehouse/maintain",
+        "/api/v1/lakehouse/hdfs-failover",
         "/api/v1/benchmark/engines",
     }
     for path, item in schema["paths"].items():
@@ -381,6 +382,7 @@ def test_openapi_routes_and_no_wildcard_cors():
             "/api/v1/benchmark/engines",
             "/api/v1/cluster/checkpoint-recovery",
             "/api/v1/lakehouse/maintain",
+            "/api/v1/lakehouse/hdfs-failover",
             "/api/v1/stream/stress",
         }:
             assert set(item) == {"get", "post"}
