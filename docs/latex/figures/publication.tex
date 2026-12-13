@@ -1,7 +1,7 @@
 \begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
 \node[box,text width=3.0cm,minimum height=1.35cm] (a) at (0,0) {\textbf{Build bundle B}\\immutable rows\\source identities};
 \node[box,text width=3.0cm,minimum height=1.35cm] (b) at (4.4,0) {\textbf{Validate B}\\complete Top-K\\compatible sources};
-\node[box,text width=3.0cm,minimum height=1.35cm] (c) at (8.8,0) {\textbf{Activate B}\\advance pointer\\check identity};
+\node[box,text width=3.0cm,minimum height=1.35cm] (c) at (8.8,0) {\textbf{Activate B}\\atomic rename\\readiness gate};
 \draw[flow] (a)--(b);\draw[flow] (b)--(c);
 \node[box,text width=3.2cm,minimum height=1.0cm] (old) at (4.4,-2.05) {Previous bundle A\\remains immutable};
 \draw[dashed,teal,thick] (a.south)|-(old.west);

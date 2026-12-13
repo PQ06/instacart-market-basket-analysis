@@ -52,36 +52,22 @@ def charts() -> None:
         "pdf.fonttype": 42,
     })
 
-    # 0. Project overview: Instacart basket composition + expected Top-20 signal blend
+    # 0. Simple project overview chart: what shoppers buy on Instacart (zero tech jargon)
     reord_pct = profile["reorder_fraction"] * 100.0
     new_pct = 100.0 - reord_pct
-    fig, axes = plt.subplots(1, 2, figsize=(11.2, 3.35))
-
-    axes[0].barh([1, 0], [reord_pct, new_pct], height=0.50, color=[NAVY, TEAL])
-    axes[0].set_yticks([1, 0], ["Repeat staples\n(personal history)", "New-to-user items\n(ALS + graph)"])
-    axes[0].set(title="Instacart basket composition", xlabel="Share of 32.43M prior items (%)", xlim=(0, 76))
-    axes[0].text(reord_pct + 1.5, 1, f"{reord_pct:.1f}%", va="center", fontsize=13, fontweight="bold", color=NAVY)
-    axes[0].text(new_pct + 1.5, 0, f"{new_pct:.1f}%", va="center", fontsize=13, fontweight="bold", color=TEAL)
-
-    axes[1].barh([1], [50], height=0.46, color=NAVY, label="Personal (50%)")
-    axes[1].barh([1], [20], left=[50], height=0.46, color=TEAL, label="Graph (20%)")
-    axes[1].barh([1], [30], left=[70], height=0.46, color=ORANGE, label="Live trends (30% / 100%)")
-    axes[1].barh([0], [100], height=0.46, color=ORANGE)
-    axes[1].set_yticks([1, 0], ["Returning shopper\n(has history)", "New shopper\n(cold start)"])
-    axes[1].set(title="Expected Top-20 recommendation blend", xlabel="Signal weight (%)", xlim=(0, 105))
-    axes[1].text(25, 1, "50%", ha="center", va="center", fontsize=12, fontweight="bold", color="white")
-    axes[1].text(60, 1, "20%", ha="center", va="center", fontsize=12, fontweight="bold", color="white")
-    axes[1].text(85, 1, "30%", ha="center", va="center", fontsize=12, fontweight="bold", color="white")
-    axes[1].text(50, 0, "100% live store trends", ha="center", va="center", fontsize=12, fontweight="bold", color="white")
-    axes[1].legend(frameon=False, loc="upper center", bbox_to_anchor=(0.48, -0.24), ncol=3, fontsize=11)
-
-    for ax in axes:
-        ax.title.set_fontsize(13.5)
-        ax.spines[["top", "right", "left"]].set_visible(False)
-        ax.tick_params(axis="y", length=0, pad=8)
-        ax.grid(axis="x", alpha=0.15)
-        ax.set_axisbelow(True)
-    fig.tight_layout(pad=1.1, w_pad=2.4)
+    fig, ax = plt.subplots(figsize=(9.5, 2.75))
+    ax.barh([1, 0], [reord_pct, new_pct], height=0.52, color=[NAVY, TEAL])
+    ax.set_yticks([1, 0], ["Repeat groceries", "New-to-shopper items"])
+    ax.set(title="Instacart shopping behavior (33.82M purchases · 206K shoppers · 49.7K products)",
+           xlabel="Share of purchases (%)", xlim=(0, 72))
+    ax.text(reord_pct + 1.4, 1, f"{reord_pct:.1f}%", va="center", fontsize=14, fontweight="bold", color=NAVY)
+    ax.text(new_pct + 1.4, 0, f"{new_pct:.1f}%", va="center", fontsize=14, fontweight="bold", color=TEAL)
+    ax.title.set_fontsize(13)
+    ax.spines[["top", "right", "left"]].set_visible(False)
+    ax.tick_params(axis="y", length=0, pad=10)
+    ax.grid(axis="x", alpha=0.15)
+    ax.set_axisbelow(True)
+    fig.tight_layout(pad=1.0)
     _save(fig, "project-overview.pdf")
 
     # 1. Live Iceberg 1.12.0 physical execution benchmarks (Join + Selective Scan)

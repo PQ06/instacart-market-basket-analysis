@@ -1,15 +1,15 @@
 \begin{tikzpicture}[font=\sffamily\footnotesize]
-\node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.9,3.55) {Failure Path (Heap OOM in 1,536 MiB Executors)};
+\node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.9,3.55) {Failure Path (Unsorted Write OOM in 1,536 MiB Executors)};
 \node[state,text width=3.6cm,minimum height=0.95cm] (f1) at (0,2.65) {Unsorted daily rows\\(2 tasks / executor)};
 \node[state,text width=3.9cm,minimum height=0.95cm] (f2) at (4.85,2.65) {$\sim$30 open daily writers/task\\($\sim$60 columnar buffers)};
-\node[state,text width=3.6cm,minimum height=0.95cm] (f3) at (9.7,2.65) {Executor Heap OOM\\\& silent backend RDD leak};
+\node[state,text width=3.6cm,minimum height=0.95cm] (f3) at (9.7,2.65) {Executor Heap OOM\\(write buffer overflow)};
 \draw[flow,draw=orange] (f1.east)--(f2.west);
 \draw[flow,draw=orange] (f2.east)--(f3.west);
 
-\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.9,1.5) {Engineered Control (Zero OOMs Across All 7 Iceberg Tables \& Iterative Stages)};
+\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.9,1.5) {Engineered Control (Zero OOMs Across All 7 Iceberg Tables)};
 \node[live,text width=3.6cm,minimum height=0.95cm] (g1) at (0,0.6) {Repartition + sort by day\\(clustered writer)};
 \node[live,text width=3.9cm,minimum height=0.95cm] (g2) at (4.85,0.6) {1 open writer / task\\+ HDFS Parquet lineage cut};
-\node[live,text width=3.6cm,minimum height=0.95cm] (g3) at (9.7,0.6) {7 tables in $\sim$3\,min;\\JVM RDDs freed on exit};
+\node[live,text width=3.6cm,minimum height=0.95cm] (g3) at (9.7,0.6) {All 7 tables committed\\cleanly in $\sim$3\,min};
 \draw[flow] (g1.east)--(g2.west);
 \draw[flow] (g2.east)--(g3.west);
 \end{tikzpicture}

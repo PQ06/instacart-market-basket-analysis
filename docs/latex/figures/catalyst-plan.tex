@@ -2,7 +2,7 @@
 \node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.35,3.55) {Sort-Merge Plan (16.12\,s, 292.2\,MB shuffle, 433\,MB spill)};
 \node[box,text width=2.3cm,minimum height=0.92cm] (s1) at (0,2.65) {BatchScan\\(32.43M rows)};
 \node[state,text width=2.5cm,minimum height=0.92cm] (s2) at (3.25,2.65) {Exchange + Sort\\(Both sides)};
-\node[state,text width=3.1cm,minimum height=0.92cm] (s3) at (6.95,2.65) {SortMergeJoin\\403\,MB mem spill};
+\node[state,text width=3.1cm,minimum height=0.92cm] (s3) at (6.95,2.65) {SortMergeJoin\\403\,MB mem + 30\,MB disk};
 \node[box,text width=2.4cm,minimum height=0.92cm] (s4) at (10.6,2.65) {Agg / Output\\464\,ms GC};
 \draw[flow,draw=orange] (s1.east)--(s2.west);
 \draw[flow,draw=orange] (s2.east)--(s3.west);
