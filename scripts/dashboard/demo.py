@@ -379,18 +379,21 @@ def start_live_demo(*, rebuild: bool = False) -> None:
             )
         run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfsadmin", "-safemode", "wait"])
         # Idempotently enforce 2x block replication on existing /instacart state without touching batch outputs.
-        jmx_raw = run(
+        jmx_proc = subprocess.run(
             ["docker", "compose", "exec", "-T", "namenode", "curl", "-sf", "http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState"],
-            capture=True, check=False,
-        ).stdout
+            cwd=ROOT, check=False, capture_output=True, text=True,
+        )
         live_dns = 0
-        if jmx_raw:
+        if jmx_proc.returncode == 0 and jmx_proc.stdout:
             try:
-                beans = json.loads(jmx_raw).get("beans") or []
+                beans = json.loads(jmx_proc.stdout).get("beans") or []
                 live_dns = int(beans[0].get("NumLiveDataNodes") or 0) if beans else 0
             except (ValueError, KeyError, TypeError):
                 live_dns = 0
-        has_instacart = run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-test", "-d", "/instacart"], check=False).returncode == 0
+        has_instacart = subprocess.run(
+            ["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-test", "-d", "/instacart"],
+            cwd=ROOT, check=False, capture_output=True, text=True,
+        ).returncode == 0
         if live_dns >= 2 and has_instacart:
             run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-setrep", "-R", "-w", "2", "/instacart"])
         run(

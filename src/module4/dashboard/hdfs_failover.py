@@ -254,11 +254,11 @@ class HdfsFailoverRunner:
                 },
             )
             threading.Thread(
-                target=self._run_drill, args=(str(info["Id"]),), daemon=True
+                target=self._run_drill, args=(str(info["Id"]), int(topology["live_datanodes"])), daemon=True
             ).start()
             return self._snapshot_locked(topology)
 
-    def _run_drill(self, container_id: str) -> None:
+    def _run_drill(self, container_id: str, baseline_live: int) -> None:
         assert self._webhdfs_url is not None
         stopped = False
         current_phase = "baseline"
@@ -273,7 +273,7 @@ class HdfsFailoverRunner:
                     baseline_sha256=base_sha,
                 )
             self._log(
-                f"Baseline verified (2/2 Live): read {base_bytes:,} B of {target_path} from {base_host} (sha256={base_sha[:12]}).",
+                f"Baseline verified ({baseline_live}/{baseline_live} Live): read {base_bytes:,} B of {target_path} from {base_host} (sha256={base_sha[:12]}).",
                 phase="baseline",
                 progress=20,
             )
@@ -295,7 +295,7 @@ class HdfsFailoverRunner:
             degraded_topo: dict[str, Any] | None = None
             while time.monotonic() < deadline:
                 topo = read_hdfs_topology(self._webhdfs_url)
-                if topo["reachable"] and topo["live_datanodes"] == 1 and topo["dead_datanodes"] >= 1:
+                if topo["reachable"] and topo["live_datanodes"] <= baseline_live - 1 and topo["dead_datanodes"] >= 1:
                     degraded_topo = topo
                     break
                 time.sleep(self._poll_interval)
@@ -351,7 +351,7 @@ class HdfsFailoverRunner:
                 topo = read_hdfs_topology(self._webhdfs_url)
                 if (
                     topo["reachable"]
-                    and topo["live_datanodes"] >= 2
+                    and topo["live_datanodes"] >= baseline_live
                     and topo["dead_datanodes"] == 0
                     and topo["under_replicated_blocks"] == 0
                     and topo["missing_blocks"] == 0
@@ -360,7 +360,7 @@ class HdfsFailoverRunner:
                     break
                 time.sleep(self._poll_interval)
             if healed_topo is None:
-                raise RuntimeError("datanode-2 restarted, but timed out waiting for 2/2 live and 0 under-replicated blocks.")
+                raise RuntimeError(f"datanode-2 restarted, but timed out waiting for {baseline_live}/{baseline_live} live and 0 under-replicated blocks.")
 
             with self._lock:
                 self._state["evidence"].update(
@@ -370,7 +370,7 @@ class HdfsFailoverRunner:
                     post_missing_blocks=healed_topo["missing_blocks"],
                 )
             self._log(
-                f"Revived & healed: {healed_topo['live_datanodes']}/2 Live DataNodes, "
+                f"Revived & healed: {healed_topo['live_datanodes']}/{baseline_live} Live DataNodes, "
                 f"{healed_topo['under_replicated_blocks']} under-replicated, {healed_topo['missing_blocks']} missing.",
                 phase="completed",
                 progress=100,

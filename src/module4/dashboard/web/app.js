@@ -1270,8 +1270,9 @@
     const missing = Number(topo.missing_blocks ?? 0);
     const rep = topo.replication_factor;
 
+    const totalDns = Math.max(live + dead, Number(data.evidence?.baseline_live_datanodes || 0), 2);
     if ($("hdfs-kpi-live")) {
-      $("hdfs-kpi-live").textContent = topo.reachable ? `${live} / ${Math.max(live + dead, 2)}` : "Offline";
+      $("hdfs-kpi-live").textContent = topo.reachable ? `${live} / ${totalDns}` : "Offline";
       const liveNames = (topo.live_nodes || []).join(", ") || "none";
       const deadTxt = dead > 0 ? ` · ${dead} dead (${(topo.dead_nodes || []).join(", ")})` : " (0 dead)";
       $("hdfs-kpi-live-sub").textContent = topo.reachable ? `${liveNames}${deadTxt}` : "NameNode JMX unreachable";
@@ -1294,10 +1295,10 @@
         pill.textContent = "Drilling…";
         pill.className = "pill pill-warn";
       } else if (live >= 2 && dead === 0 && under === 0 && missing === 0) {
-        pill.textContent = `Healthy · ${live}/2`;
+        pill.textContent = `Healthy · ${live}/${totalDns}`;
         pill.className = "pill pill-ok";
       } else {
-        pill.textContent = `Degraded · ${live}/2`;
+        pill.textContent = `Degraded · ${live}/${totalDns}`;
         pill.className = "pill pill-warn";
       }
     }
