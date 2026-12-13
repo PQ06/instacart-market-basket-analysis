@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import contextmanager
 import json
 import os
+import sys
+import time
 from pathlib import Path
 from typing import Any
 import uuid
 
-from .runtime import safe_error_text
+from .runtime import REPOSITORY_ROOT, config_section, positive_int, read_yaml_mapping, safe_error_text
 
 
 
@@ -100,7 +103,13 @@ def build_session(
             f"extra_config cannot override protected Spark keys: {', '.join(forbidden)}"
         )
 
+    pipeline = read_yaml_mapping(REPOSITORY_ROOT / "config" / "pipeline.yaml")
+    if driver_memory is None:
+        driver_memory = config_section(pipeline, "profiles", "full")["driver_memory"]
     builder = SparkSession.builder.appName(app_name).master(config.master)
+    for key, value in config_section(pipeline, "resources", "spark_ui_retention").items():
+        positive_int(value, f"resources.spark_ui_retention.{key}")
+        builder = builder.config(f"spark.{key}", str(value))
     optimization_config = (
         CONTROLLED_BENCHMARK_SPARK_CONFIG
         if controlled_benchmarks
@@ -108,13 +117,13 @@ def build_session(
     )
     for key, value in optimization_config.items():
         builder = builder.config(key, value)
+    builder = builder.config("spark.ui.showConsoleProgress", "false")
     builder = builder.config("spark.sql.shuffle.partitions", str(config.shuffle_partitions))
     if not str(config.master).startswith("local"):
         builder = builder.config("spark.cores.max", str(total_cores))
         builder = builder.config("spark.executor.cores", str(executor_cores))
     builder = builder.config("spark.executor.memory", executor_memory)
-    if driver_memory is not None:
-        builder = builder.config("spark.driver.memory", driver_memory)
+    builder = builder.config("spark.driver.memory", driver_memory)
     driver_host = os.environ.get("SPARK_DRIVER_HOST", "").strip()
     if driver_host:
         builder = builder.config("spark.driver.host", driver_host).config("spark.driver.bindAddress", "0.0.0.0")
@@ -146,7 +155,6 @@ def build_session(
     )
 
     spark = builder.getOrCreate()
-    spark.sparkContext.setLogLevel("WARN")
     return spark
 
 
@@ -160,9 +168,8 @@ def spark_conf_summary(spark: Any) -> dict[str, str]:
         "spark.master",
     )
     return {
-        key: value
-        for key, value in spark.sparkContext.getConf().getAll()
-        if key.startswith(prefixes)
+        **{key: value for key, value in spark.sparkContext.getConf().getAll() if key.startswith(prefixes)},
+        "spark.driver.actualMaxHeapBytes": str(spark._jvm.java.lang.Runtime.getRuntime().maxMemory()),
     }
 
 
@@ -256,14 +263,53 @@ def read_iceberg_snapshots(spark: Any, table_fqn: str, *, limit: int = 5) -> lis
     return snapshots
 
 
-def stage_parquet(df: Any, name: str = "stage", *, staging_root: str | None = None):
-    """Persist a DataFrame as Snappy Parquet on HDFS/staging and reload it to break Catalyst lineage."""
-    spark = df.sparkSession
-    root = (staging_root if staging_root is not None else spark.conf.get("spark.it4931.staging_dir", "")).strip()
+def staging_path(spark: Any, name: str, *, root: str | None = None) -> str:
+    """Allocate an algorithm output under the session-owned staging directory."""
+    root = (root if root is not None else spark.conf.get("spark.it4931.staging_dir", "")).strip()
     if not root:
         raise ValueError("spark.it4931.staging_dir is not configured")
-    safe_name = "".join(ch if (ch.isalnum() or ch in ("_", "-")) else "_" for ch in (name or "stage"))
-    path = root.rstrip("/") + f"/{safe_name}_{uuid.uuid4().hex[:8]}"
+    safe_name = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in name)
+    return root.rstrip("/") + f"/{safe_name}_{uuid.uuid4().hex[:8]}"
+
+
+@contextmanager
+def algorithm_stage(spark: Any, name: str):
+    """Release newly persisted backend RDDs after the caller detaches its output.
+
+    Spark SQL unpersist does not release the RDD caches created by ALS/GraphX.
+    Hold the baseline map strongly so existing caller-owned RDDs remain alive.
+    This scope is sequential, matching one batch application's algorithm stages.
+    """
+    context = spark.sparkContext
+    baseline = context._jsc.getPersistentRDDs()
+    runtime = spark._jvm.java.lang.Runtime.getRuntime()
+    started = time.perf_counter()
+    print(f"[STAGE] {name} started; driver_heap_max_mib={runtime.maxMemory() // 1048576}; "
+          f"backend_caches={baseline.size()}", flush=True)
+    try:
+        yield
+    finally:
+        primary = sys.exc_info()[1]
+        try:
+            current = context._jsc.getPersistentRDDs()
+            owned = set(current) - set(baseline)
+            for key in owned:
+                current[key].unpersist(True)
+            used = (runtime.totalMemory() - runtime.freeMemory()) // 1048576
+            print(f"[STAGE] {name} {'failed' if primary else 'finished'}; "
+                  f"elapsed_s={time.perf_counter() - started:.1f}; "
+                  f"driver_heap_used_mib={used}; backend_caches_released={len(owned)}; "
+                  f"backend_caches_remaining={context._jsc.getPersistentRDDs().size()}", flush=True)
+        except Exception as cleanup_error:
+            if primary is None:
+                raise
+            print(f"[CLEANUP] {name}: {safe_error_text(cleanup_error)}", flush=True)
+
+
+def stage_parquet(df: Any, name: str = "stage", *, staging_root: str | None = None):
+    """Write a concrete Parquet relation and reload it to break Catalyst lineage."""
+    spark = df.sparkSession
+    path = staging_path(spark, name, root=staging_root)
     df.write.mode("overwrite").parquet(path)
     return spark.read.parquet(path)
 

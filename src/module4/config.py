@@ -42,6 +42,7 @@ def source_digest() -> str:
         REPOSITORY_ROOT / "scripts/module4.py",
         REPOSITORY_ROOT / "scripts/module4_smoke.py",
         REPOSITORY_ROOT / "Dockerfile",
+        REPOSITORY_ROOT / "deploy/spark/log4j2.properties",
         REPOSITORY_ROOT / "compose.yaml",
         REPOSITORY_ROOT / "requirements.txt",
         REPOSITORY_ROOT / "requirements-dev.txt",
@@ -61,13 +62,14 @@ class Config:
     shuffle_partitions: int = 24
     seed: int = 42
     recommendation_k: int = 20
+    graph_partitions: int = 4
     graph_min_edge_weight: int = 2
     graph_reset_probability: float = 0.15
     graph_max_iter: int = 10
-    executor_memory: str = "2560m"
+    executor_memory: str = "1536m"
     executor_cores: int = 2
     total_cores: int = 4
-    driver_memory: str = "1536m"
+    driver_memory: str = "1280m"
     als_blocks: int = 16
     mongodb_uri: str = "mongodb://localhost:27017/instacart"
     mongo_database: str = "instacart"
@@ -83,7 +85,7 @@ class Config:
             raise ValueError("Spark master must not be empty")
         for name, value in (
             ("shuffle_partitions", self.shuffle_partitions), ("recommendation_k", self.recommendation_k),
-            ("graph_min_edge_weight", self.graph_min_edge_weight), ("graph_max_iter", self.graph_max_iter),
+            ("graph_partitions", self.graph_partitions), ("graph_min_edge_weight", self.graph_min_edge_weight), ("graph_max_iter", self.graph_max_iter),
             ("executor_cores", self.executor_cores), ("total_cores", self.total_cores), ("als_blocks", self.als_blocks),
         ):
             positive_int(value, name)
@@ -126,16 +128,17 @@ class Config:
         als_cfg = config_section(root_cfg, "models", "als")
         graph_cfg = config_section(root_cfg, "models", "graph")
         synth_cfg = config_section(root_cfg, "synthesis")
-        profile_cfg = root_cfg.get("profiles", {}).get("full", {})
+        profile_cfg = config_section(root_cfg, "profiles", "full")
         yaml_values: dict[str, object] = {
             "seed": int(synth_cfg["seed"]),
             "recommendation_k": int(als_cfg["recommendation_k"]),
-            "als_blocks": int(als_cfg.get("als_blocks", cls.als_blocks)),
-            "shuffle_partitions": int(als_cfg.get("shuffle_partitions", cls.shuffle_partitions)),
-            "executor_memory": str(profile_cfg.get("executor_memory", cls.executor_memory)),
-            "driver_memory": str(profile_cfg.get("driver_memory", cls.driver_memory)),
-            "executor_cores": int(profile_cfg.get("executor_cores", cls.executor_cores)),
-            "total_cores": int(profile_cfg.get("total_cores", cls.total_cores)),
+            "als_blocks": int(als_cfg["als_blocks"]),
+            "shuffle_partitions": int(profile_cfg["shuffle_partitions"]),
+            "executor_memory": str(profile_cfg["executor_memory"]),
+            "driver_memory": str(profile_cfg["driver_memory"]),
+            "executor_cores": int(profile_cfg["executor_cores"]),
+            "total_cores": int(profile_cfg["total_cores"]),
+            "graph_partitions": int(graph_cfg["partitions"]),
             "graph_min_edge_weight": int(graph_cfg["min_edge_weight"]),
             "graph_reset_probability": float(graph_cfg["reset_probability"]),
             "graph_max_iter": int(graph_cfg["max_iter"]),

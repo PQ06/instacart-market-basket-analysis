@@ -309,3 +309,25 @@ def test_graphframes_failure_is_not_replaced_with_fallback(spark, monkeypatch):
     with pytest.raises(RuntimeError, match="GraphFrames JAR"):
         pagerank(spark.createDataFrame([(1,)], "id int"),
                  spark.createDataFrame([], "src int, dst int"))
+
+
+def test_repeated_als_and_pagerank_release_backend_caches(spark, tables):
+    from src.module4.graph import directed_edges, pagerank
+
+    prior = tables["prior"].join(tables["orders"], "order_id")
+    interactions = build_prior_interactions(prior)
+    vertices = build_vertices(prior, tables["products"])
+    edges = directed_edges(build_edges(prior, 1))
+    sentinel = spark.range(3).cache()
+    sentinel.count()
+    baseline = spark.sparkContext._jsc.getPersistentRDDs()
+    try:
+        for _ in range(2):
+            model = fit_model(interactions, ALSParams(rank=2, max_iter=2), seed=7, blocks=2)
+            assert model.userFactors.count() == 2
+            ranks = pagerank(vertices, edges, max_iter=2, edge_partitions=2)
+            assert ranks.count() == 4
+            assert set(spark.sparkContext._jsc.getPersistentRDDs()) == set(baseline)
+            assert sentinel.count() == 3
+    finally:
+        sentinel.unpersist(blocking=True)

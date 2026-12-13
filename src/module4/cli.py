@@ -111,6 +111,7 @@ def build_parser():
     parser.add_argument("--master")
     parser.add_argument("--shuffle-partitions", type=int)
     parser.add_argument("--graph-min-edge-weight", type=int)
+    parser.add_argument("--graph-partitions", type=int)
     parser.add_argument("--executor-memory")
     parser.add_argument("--executor-cores", type=int)
     parser.add_argument("--total-cores", type=int)
@@ -133,7 +134,7 @@ def main(argv=None):
     overrides = {
         key: arg_values[key]
         for key in (
-            "root", "master", "shuffle_partitions", "graph_min_edge_weight",
+            "root", "master", "shuffle_partitions", "graph_min_edge_weight", "graph_partitions",
             "executor_memory", "executor_cores", "total_cores", "als_blocks",
         )
         if arg_values[key] is not None
@@ -143,9 +144,9 @@ def main(argv=None):
 
     als_yaml = config_section(read_yaml_mapping(REPOSITORY_ROOT / "config" / "pipeline.yaml"), "models", "als")
     if args.pilot_users is None:
-        args.pilot_users = int(als_yaml.get("pilot_users", 5000))
+        args.pilot_users = int(als_yaml["pilot_users"])
     if args.max_trials is None:
-        args.max_trials = int(als_yaml.get("max_trials", 1))
+        args.max_trials = int(als_yaml["max_trials"])
 
     if args.scope == "full_data" and args.source_receipt is None:
         raise ValueError("full_data scope requires --source-receipt from the verified source download")
@@ -269,11 +270,10 @@ def main(argv=None):
                 report["stage_timings_ms"]["als_compute"] = round((time.perf_counter() - stage_started) * 1000, 3)
                 save_redacted_json(output / "als_trials.json", als_result["tuning"])
 
-            # Free large batch-only intermediates before streaming recommendations to MongoDB.
-            if prior is not None:
-                prior.unpersist(blocking=False)
-                prior = None
-            _release_slot(graph_result, "edges")
+            # Outputs are concrete Parquet relations; drop unused plan references.
+            prior = None
+            if graph_result is not None:
+                graph_result.pop("edges", None)
 
             if args.skip_serving:
                 report["serving_status"] = "skipped_by_request"
@@ -311,17 +311,6 @@ def main(argv=None):
         }
         print(f"[FAILED] {current_stage}: {safe_error_text(exc)}", flush=True)
     finally:
-        if prior is not None:
-            try:
-                prior.unpersist(blocking=False)
-            except Exception as cleanup_error:
-                report.setdefault("cleanup_errors", []).append(f"prior: {safe_error_text(cleanup_error)}")
-        for result, name in ((als_result, "recommendations"), (graph_result, "metrics"), (graph_result, "edges")):
-            if result and result.get(name) is not None:
-                try:
-                    result[name].unpersist(blocking=False)
-                except Exception as cleanup_error:
-                    report.setdefault("cleanup_errors", []).append(f"{name}: {safe_error_text(cleanup_error)}")
         if spark is not None:
             stop_error = stop_spark_safely(spark)
             if stop_error is not None:
@@ -336,11 +325,6 @@ def main(argv=None):
         _save_run_artifacts(output, report)
     return exit_code
 
-
-def _release_slot(container: dict | None, key: str) -> None:
-    if container and container.get(key) is not None:
-        container[key].unpersist(blocking=False)
-        container[key] = None
 
 
 def _publish_outputs(spark, config, report, run_id, model_version, graph_version, als_result, graph_result, set_stage):
@@ -373,7 +357,7 @@ def _publish_outputs(spark, config, report, run_id, model_version, graph_version
                 recommendation_published = True
                 report["stages"]["recommendation_publication"] = "passed"
                 report["stage_timings_ms"]["recommendation_publication"] = round((time.perf_counter() - stage_started) * 1000, 3)
-                _release_slot(als_result, "recommendations")
+                als_result.pop("recommendations")
             if graph_result is not None:
                 set_stage("graph_publication")
                 stage_started = time.perf_counter()

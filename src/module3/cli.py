@@ -69,6 +69,7 @@ def main(argv=None):
     parser.add_argument("--slide", default=None)
     parser.add_argument("--watermark", default=None)
     parser.add_argument("--trigger-interval", default=None)
+    parser.add_argument("--available-now", action="store_true", help="Drain the Kafka input available at query start, then stop")
 
     # Mongo
     parser.add_argument("--mongodb-uri", default=None)
@@ -248,6 +249,7 @@ def main(argv=None):
                 duration_seconds=duration,
                 checkpoint_id=args.checkpoint_id,
                 checkpoint_root=args.checkpoint_root,
+                available_now=args.available_now,
             )
 
         if args.command == "late-demo":

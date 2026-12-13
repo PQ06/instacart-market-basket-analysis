@@ -305,7 +305,13 @@ The current historical store uses Iceberg tables backed by Parquet on HDFS. HDFS
 
 Long feature and graph lineages are broken by Parquet stages. Canonical live change rows are likewise materialized before merging into table state. A subsequent stage receives a concrete relation, and earlier intermediates can be released.
 
-Narrow shared relations use memory-and-disk persistence with an identified owner. The owner releases them after the final consumer. Batch-only history and graph edges are released before serving publication; materialized recommendation outputs have their own lifecycle. This prevents publication from unnecessarily retaining the full learning workload.
+Narrow shared relations use memory-and-disk persistence with an identified owner. The owner releases them after the final consumer. Algorithm implementations can also retain caches below the relational layer. ALS factor RDDs and GraphX graph state therefore need explicit ownership; releasing a DataFrame view alone does not establish that these backend caches have been released.
+
+Each iterative algorithm runs within a sequential resource scope. ALS writes and reloads its fitted model from the distributed staging area; PageRank materializes its vertex result as Parquet. Only after the output is independent of the algorithm's retained state does the scope release newly created backend caches. Existing caller-owned caches remain outside that scope. The temporary files belong to the session and are removed when it ends. This exchanges modest output I/O for an explicit lifetime boundary.
+
+For rank \(r\), the raw float payload of user and item factors is bounded by \(4r(U+P)\) bytes. With rank 32, 206,209 users and a 49,688-product catalog, this bound is approximately 32.75 MB, excluding identifiers and representation overhead. Materializing these factors is substantially smaller than materializing the original interaction relation. It also avoids keeping training dependencies alive merely to serve factor reads.
+
+With one configured ALS parameter set, selection performs no pilot or full-selection fits. The pipeline retains the two semantically distinct learning tasks: internal-history factors for leakage-safe ranker features, and full-prior factors for final inference. An explicitly requested multi-configuration experiment still performs its declared validation. Both graph computations use the same configured partition budget, preventing the internal training graph from silently receiving larger partitions than the final graph.
 
 Caching includes setup cost. Let \(U\) be an uncached use, \(B\) materialization plus the first result, and \(R\) a cached reuse. For \(n\) identical uses,
 
@@ -501,7 +507,7 @@ Figure \ref{fig:users} shows the two request paths. Live purchases affect global
 
 The control interface serializes experiments that can alter each other's input, stop a stream or compete for resources. Admission and launch are checked together. Producers participate because changing input can invalidate recovery and load observations.
 
-Telemetry distinguishes acknowledgements, offsets, completed batches, watermark, state size, state removal and serving identity. Concurrent readers receive complete JSON reports through atomic replacement. These observations identify stages of progress rather than equating button completion with end-to-end success.
+Telemetry distinguishes acknowledgements, offsets, completed batches, watermark, state size, state removal and serving identity. Algorithm-stage records additionally expose elapsed time, actual driver heap limits and the number of backend caches released. These observations distinguish a declared resource setting from the allocation used by the running JVM. Concurrent readers receive complete JSON reports through atomic replacement. These observations identify stages of progress rather than equating button completion with end-to-end success.
 
 ## Kubernetes within one physical host
 
@@ -571,7 +577,7 @@ A warm-up establishes the initial watermark and serving version. Each interventi
 
 The data-quality wave requests 600 base records and injects 60 duplicate copies, yielding 660 broker records. The 400-record cancellation wave contains 199 purchase/cancellation pairs, one progress marker and one invalid action. The pairs share business keys and logical timestamps; the marker and invalid record are accounted for separately. Overload requests 12,000 base records with 240 duplicate copies, yielding 12,240 sends at a planned 2,000 base records/s. Confirmed acknowledgements and observed wire rate are distinct measurements.
 
-Recovery seeds 20 unique identities, then buffers 20 replays and 500 new identities while the stream is stopped: 540 sends and 520 unique identities across both phases. Success requires the original query, partition fences and expected aggregate replay count. State eviction and finalized output are independent observations.
+Separate bounded checkpoint checks drain a captured input snapshot before comparing consecutive processes; their time budget is a failure deadline rather than the definition of completion. The live recovery intervention seeds 20 unique identities, then buffers 20 replays and 500 new identities while the stream is stopped: 540 sends and 520 unique identities across both phases. Success requires the original query, partition fences and expected aggregate replay count. State eviction and finalized output are independent observations.
 
 Serving freshness adds 1,000 product events from a generated warm-user cohort while model and graph generation remain fixed. A user's response is compared across finalized trend versions. A cold-user response illustrates global demand adaptation, rather than a purchase submitted for that selected user.
 
@@ -751,7 +757,7 @@ Table \ref{tab:parameters} identifies the integrated workload. The values are de
 Implicit ALS & Rank 32; 10 iterations & Collaborative candidates.\\
 ALS regularization & 0.1; confidence scale 10 & Regularization and evidence weighting.\\
 Graph & Minimum edge weight 2 & Repeated co-purchase relations.\\
-PageRank & Reset 0.15; 10 iterations & Bounded topology computation.\\
+PageRank & Reset 0.15; 10 iterations; 96 partitions & Bounded iteration and consistent graph partitioning.\\
 Graph retrieval & 8 anchors; 10 neighbors & Bound user-specific expansion.\\
 Candidate sources & 35 / 20 / 15 / 20 & History / ALS / graph / popularity.\\
 Logistic ranker & 20 iterations; L2 0.05 & Binary candidate ranking.\\
@@ -796,8 +802,9 @@ Learning validity & Rebuild signals from permitted history. & Extra computation 
 Model consistency & Store transforms with classifier. & Parameter checks do not establish calibration.\\
 Input pressure & Offset caps and experiment admission. & Admission does not create capacity.\\
 Malformed records & Shared native parser and quarantine. & Invalid ranges incur a bounded rescan.\\
-Delivery evidence & Await broker acknowledgement. & Quarantine remains replayable.\\
+Delivery evidence & Wait for broker ACK. & Acceptance precedes processing.\\
 Duplicate state & Event identity with watermark horizon. & Protection has a temporal limit.\\
+Algorithm lifetime & Materialized model/graph outputs before backend cache release. & Additional output I/O gives explicit ownership.\\
 State memory & RocksDB and watermark retirement. & Native memory, disk and I/O remain finite.\\
 Incremental progress & Complete partition fences. & Recreated topics require state reset.\\
 Cancellation & Durable terminal tombstones. & Quantities and repeated reversals need richer semantics.\\

@@ -37,7 +37,7 @@ def block_infrastructure(monkeypatch):
         ),
         (
             ["recovery"], "run_recovery",
-            dict(scenario="recovery", duration_seconds=25, output=Path("results/module3/recovery")),
+            dict(scenario="recovery", duration_seconds=smoke.yaml.safe_load((smoke.ROOT / "config/pipeline.yaml").read_text())["timeouts"]["acceptance"]["checkpoint_recovery_duration"], output=Path("results/module3/recovery")),
         ),
         (
             ["recovery", "--duration-seconds", "15", "--output", "custom/recovery"], "run_recovery",

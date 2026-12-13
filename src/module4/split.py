@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from ..common.runtime import safe_error_text
 from ..common.spark import stage_parquet
 
 
@@ -44,7 +45,7 @@ def make_internal_holdout(prior_enriched, official_train_order_ids=None):
             except Exception as cleanup_error:
                 if original_error is None:
                     raise
-                original_error.add_note(f"Split cache cleanup failed: {cleanup_error}")
+                print(f"[CLEANUP] split: {safe_error_text(cleanup_error)}", flush=True)
 
 
 def _build_holdout(prior_enriched, official_train_order_ids, retain):

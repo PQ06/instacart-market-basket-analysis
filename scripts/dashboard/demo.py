@@ -185,7 +185,7 @@ def start_demo(run_id: str | None = None, env_file: Path | None = None) -> str:
     return run_id
 
 
-def _load_live_profile() -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
+def _load_live_profile() -> dict[str, object]:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from src.common.runtime import config_section, finite_number, positive_int, read_yaml_mapping
@@ -197,12 +197,7 @@ def _load_live_profile() -> tuple[dict[str, object], dict[str, object], dict[str
     finite_number(startup["poll_interval_seconds"], "dashboard.startup.poll_interval_seconds", minimum=0.01)
     if not 50 <= startup["warmup_events"] <= 3000:
         raise DemoError("Startup warm-up must be within the scenario API's 50..3000 record limits")
-    return (
-        config_section(root_cfg, "profiles", "full"),
-        config_section(root_cfg, "streaming"),
-        config_section(root_cfg, "models", "als"),
-        startup,
-    )
+    return root_cfg
 
 
 def _ensure_full_dataset_prepared(scatter_weeks: int) -> None:
@@ -295,18 +290,14 @@ def _warm_live_stream(port: int, settings: dict[str, object]) -> None:
 
 def start_live_demo(*, rebuild: bool = False) -> None:
     """Start the complete live Docker Compose stack on the unified full 206,209-user dataset."""
-    profile, streaming_cfg, als_cfg, startup = _load_live_profile()
+    pipeline = _load_live_profile()
+    profile = pipeline["profiles"]["full"]
+    streaming_cfg = pipeline["streaming"]
+    startup = pipeline["dashboard"]["startup"]
     live_stream = streaming_cfg["live"]
-    scatter_weeks = int(profile["scatter_weeks"])
-    min_support = int(profile["min_support"])
-    pilot_users = int(profile["pilot_users"])
-    graph_min_edge = int(profile["graph_min_edge_weight"])
+    scatter_weeks = int(pipeline["synthesis"]["scatter_weeks"])
+    min_support = int(pipeline["analytics"]["min_support"])
     shuffle_parts = int(profile["shuffle_partitions"])
-    als_blocks = int(profile["als_blocks"])
-    executor_memory = str(profile["executor_memory"])
-    executor_cores = int(profile["executor_cores"])
-    total_cores = int(profile["total_cores"])
-    max_trials = int(als_cfg["max_trials"])
     kafka_partitions = int(streaming_cfg["kafka_partitions"])
     run_id = "live"
     port = 18000
@@ -359,10 +350,6 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "-m", "src.module1.lakehouse_ingest",
                     "--master", "spark://spark-master:7077",
                     "--root", "hdfs://namenode:8020/instacart",
-                    "--shuffle-partitions", str(shuffle_parts),
-                    "--executor-memory", str(profile["executor_memory"]),
-                    "--executor-cores", str(profile["executor_cores"]),
-                    "--total-cores", str(profile["total_cores"]),
                     "--summary-out", f"results/module1/{run_id}/iceberg_commit.json",
                 ]
             )
@@ -378,13 +365,6 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "docker", "compose", "run", "--rm", "module4", "all",
                     "--run-id", run_id, "--output", "results/module4",
                     "--model-version", f"als-{run_id}", "--graph-version", f"graph-{run_id}",
-                    "--pilot-users", str(pilot_users), "--max-trials", str(max_trials),
-                    "--graph-min-edge-weight", str(graph_min_edge),
-                    "--als-blocks", str(als_blocks),
-                    "--shuffle-partitions", str(shuffle_parts),
-                    "--executor-memory", executor_memory,
-                    "--executor-cores", str(executor_cores),
-                    "--total-cores", str(total_cores),
                 ]
             )
         run(
@@ -405,7 +385,7 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "from src.module3.kafka_utils import create_topic; "
                     "shutil.rmtree(Path('/run/checkpoints/stream-live'), ignore_errors=True); "
                     f"create_topic('kafka:29092', 'instacart-purchase-events', partitions={kafka_partitions}, reset=True); "
-                    "create_topic('kafka:29092', 'instacart.events.dlq', partitions=1, reset=True)"
+                    f"create_topic('kafka:29092', {streaming_cfg['dlq_topic']!r}, partitions=1, reset=True)"
                 ),
             ]
         )
@@ -448,7 +428,7 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                 "-e", "MODULE4D_TREND_SOURCE_NAMESPACES=instacart-live",
                 "-e", "MODULE4D_KAFKA_BOOTSTRAP=kafka:29092",
                 "-e", "MODULE4D_KAFKA_TOPIC=instacart-purchase-events",
-                "-e", "MODULE4D_KAFKA_DLQ_TOPIC=instacart.events.dlq",
+                "-e", f"MODULE4D_KAFKA_DLQ_TOPIC={streaming_cfg['dlq_topic']}",
                 "-e", "MODULE4D_SPARK_MASTER=spark://spark-master:7077",
                 "-e", f"MODULE4D_STREAM_CONTAINER={LIVE_STREAM_CONTAINER}",
                 "-e", "MODULE4D_SPARK_MASTER_UI=http://spark-master:8080/",

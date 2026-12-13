@@ -79,7 +79,6 @@ def run_graph(
     started = time.perf_counter()
     graph_started = time.perf_counter()
     cached = []
-    retain_metrics = False
     metrics = None
     try:
         catalog_count = tables["products"].count()
@@ -105,9 +104,8 @@ def run_graph(
             existing_meta = hdfs_read_json(spark, meta_path)
             if any(existing_meta.get(key) != value for key, value in expected_graph_meta.items()):
                 raise ValueError("Graph version belongs to different source snapshots, code, or parameters")
-            metrics = spark.read.parquet(metrics_path).persist(StorageLevel.MEMORY_AND_DISK)
-            retain_metrics = True
-            edges = spark.read.parquet(edges_path).persist(StorageLevel.MEMORY_AND_DISK) if retain_edges else None
+            metrics = spark.read.parquet(metrics_path)
+            edges = spark.read.parquet(edges_path) if retain_edges else None
             graph_runtime = round((time.perf_counter() - graph_started) * 1000, 3)
             print(f"[MODULE 4][GRAPH] Reused existing verified graph from HDFS: {graph_root}", flush=True)
             return {
@@ -127,7 +125,6 @@ def run_graph(
         vertex_count = vertices.count()
 
         prior_baskets = stage_parquet(prior.select("order_id", "product_id").distinct(), "graph_baskets")
-        cached.append(prior_baskets)
         basket_sizes = prior_baskets.groupBy("order_id").agg(F.count(F.lit(1)).alias("basket_size"))
         basket_quantiles = basket_sizes.approxQuantile("basket_size", [0.5, 0.9, 0.95, 0.99, 1.0], 0.001)
         basket_agg = basket_sizes.agg(
@@ -140,7 +137,6 @@ def run_graph(
 
         spark.sparkContext.setJobGroup("module4.graph.raw_edges", "Module 4 prior-only co-purchase edges", True)
         raw_edges = stage_parquet(build_edges(prior_baskets, min_edge_weight=1), "graph_raw_edges")
-        cached.append(raw_edges)
         raw_edge_stats = validate_edges(raw_edges)
         raw_edge_count = raw_edge_stats["edge_count"]
         clear_job_group(spark.sparkContext)
@@ -223,7 +219,6 @@ def run_graph(
             clear_job_group(spark.sparkContext)
 
         assert final_edges is not None and final_directed_count is not None
-        cached.append(final_edges)
         spark.sparkContext.setJobGroup("module4.graph.final_metrics", "Module 4 final GraphFrames metrics", True)
         raw_metrics = stage_parquet(
             build_metrics(
@@ -231,11 +226,10 @@ def run_graph(
                 final_edges,
                 config.graph_reset_probability,
                 config.graph_max_iter,
-                edge_partitions=max(96, config.shuffle_partitions * 4),
+                edge_partitions=config.graph_partitions,
             ),
             "graph_raw_metrics",
         )
-        cached.append(raw_metrics)
         validation = validate_metrics(raw_metrics, final_edges, vertices)
         validation.update(
             {
@@ -280,9 +274,6 @@ def run_graph(
             {**expected_graph_meta, "trials": trials, "validation": validation, "top20": top20},
             overwrite=True,
         )
-        retain_metrics = True
-        if retain_edges:
-            cached.remove(final_edges)
         return {
             "trials": trials,
             "validation": validation,
@@ -298,5 +289,3 @@ def run_graph(
         clear_job_group(spark.sparkContext)
         for frame in reversed(cached):
             frame.unpersist(blocking=False)
-        if not retain_metrics and metrics is not None:
-            metrics.unpersist(blocking=False)

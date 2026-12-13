@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Any
 
 EVALUATION_KS = (5, 10, 20)
@@ -202,10 +203,13 @@ def evaluate_at_k(recommendations, truth, ks=EVALUATION_KS, catalog_size=None) -
 
 
 def evaluate_methods(recommendation_frames: dict[str, Any], truth, catalog_size: int, ks=EVALUATION_KS) -> dict:
-    return {
-        name: evaluate_at_k(frame, truth, ks, catalog_size=catalog_size)
-        for name, frame in recommendation_frames.items()
-    }
+    results = {}
+    for name, frame in recommendation_frames.items():
+        started = time.perf_counter()
+        print(f"[EVALUATION] {name} started; K={tuple(ks)}", flush=True)
+        results[name] = evaluate_at_k(frame, truth, ks, catalog_size=catalog_size)
+        print(f"[EVALUATION] {name} finished; elapsed_s={time.perf_counter() - started:.1f}", flush=True)
+    return results
 
 
 def evaluation_deltas(cohorts: dict[str, Any], ks=EVALUATION_KS) -> dict:

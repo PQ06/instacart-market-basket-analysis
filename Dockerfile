@@ -29,6 +29,9 @@ RUN set -eu; \
       -o /opt/spark/jars/graphframes-0.8.3-spark3.5-s_2.12.jar; \
     echo "0778fb638a84f43de4e9a7d5ebeb8fb489bf0ed0542183e443a1b7a1f67051362095a7dfe98f6aabf16ccb8c77f59d14a09f744bf588a8711964424eb39927e5  /opt/spark/jars/graphframes-0.8.3-spark3.5-s_2.12.jar" | sha512sum -c -
 RUN python3 -m pip check
+COPY deploy/spark/log4j2.properties /workspace/deploy/spark/log4j2.properties
+RUN mkdir -p /opt/spark/conf \
+    && ln -sf /workspace/deploy/spark/log4j2.properties /opt/spark/conf/log4j2.properties
 WORKDIR /workspace
 ENV PYTHONPATH=/workspace
 

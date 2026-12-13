@@ -86,6 +86,7 @@ class Config:
     spark_total_cores: int = 2
     spark_executor_cores: int = 1
     spark_executor_memory: str = "768m"
+    spark_driver_memory: str = "1024m"
 
     # Kafka source
     bootstrap_servers: str = "kafka:29092"
@@ -131,10 +132,10 @@ class Config:
             ("spark_executor_cores", self.spark_executor_cores),
         ):
             positive_int(value, name)
-        if not isinstance(self.spark_executor_memory, str) or not re.fullmatch(
-            r"[1-9][0-9]*[mgMG]", self.spark_executor_memory
-        ):
-            raise ValueError("spark_executor_memory must be a positive Spark memory size")
+        for name, memory in (("spark_executor_memory", self.spark_executor_memory),
+                             ("spark_driver_memory", self.spark_driver_memory)):
+            if not isinstance(memory, str) or not re.fullmatch(r"[1-9][0-9]*[mgMG]", memory):
+                raise ValueError(f"{name} must be a positive Spark memory size")
         if self.repetitions < 3:
             raise ValueError("Require positive partitions, >=3 measured runs and >=1 warm-up")
         if not isinstance(self.root, str) or not self.root.strip() or "\x00" in self.root or self.root.rstrip("/") in ("", "hdfs:", "file:"):
@@ -213,6 +214,7 @@ class Config:
             "watermark",
             "trigger_interval",
             "spark_executor_memory",
+            "spark_driver_memory",
         ):
             if key in section:
                 yaml_values[key] = str(section[key])
@@ -278,6 +280,7 @@ def session(config: Config, event_dir: Path | None = None):
         app_name="instacart-module3",
         total_cores=config.spark_total_cores,
         executor_memory=config.spark_executor_memory,
+        driver_memory=config.spark_driver_memory,
         executor_cores=config.spark_executor_cores,
         extra_config=extra_config,
     )

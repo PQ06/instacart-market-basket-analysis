@@ -31,12 +31,7 @@ analytics:
 # 1c. Canonical Unified Execution Profile (Full 206,209-User Dataset)
 profiles:
   full:
-    scatter_weeks: 4
-    min_support: 100
-    pilot_users: 5000
-    graph_min_edge_weight: 2
     shuffle_partitions: 24
-    als_blocks: 16
     executor_memory: "1536m"
     driver_memory: "1280m"
     executor_cores: 2
@@ -52,7 +47,6 @@ models:
     strength_col: "strength_log"   # strength_raw or strength_log
     recommendation_k: 20
     als_blocks: 16
-    shuffle_partitions: 24
     pilot_users: 5000
     max_trials: 1                  # 1 for explicit params above; >1 for grid search
   reorder:
@@ -67,6 +61,7 @@ models:
     graph_anchor_items: 8
     graph_neighbors_per_item: 10
   graph:
+    partitions: 96
     min_edge_weight: 2
     reset_probability: 0.15
     max_iter: 10
@@ -102,6 +97,7 @@ streaming:
   spark_total_cores: 2             # 2 executors x 1 core x 768m across BOTH workers; leaves 2c free for Workspace 1
   spark_executor_cores: 1
   spark_executor_memory: "768m"
+  spark_driver_memory: "1024m"
   live:
     window_short: "30 seconds"
     window_long: "120 seconds"
@@ -127,6 +123,10 @@ timeouts:
 
 # 5. Host Capacity Reserve
 resources:
+  spark_ui_retention:
+    ui.retainedJobs: 50
+    ui.retainedStages: 100
+    sql.ui.retainedExecutions: 50
   capacity_reserve:
     cpu_cores: 4
     memory_gib: 8

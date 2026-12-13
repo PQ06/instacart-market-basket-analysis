@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..common.spark import algorithm_stage, stage_parquet
+
 from pyspark.sql import functions as F
 
 from ..common.runtime import require_columns
@@ -97,10 +99,12 @@ def pagerank(
         edge_frame = edge_frame.repartition(edge_partitions, "src")
     from graphframes import GraphFrame
 
-    graph = GraphFrame(vertex_frame, edge_frame)
-    return graph.pageRank(resetProbability=reset_probability, maxIter=max_iter).vertices.select(
-        "id", "pagerank"
-    )
+    with algorithm_stage(vertices.sparkSession, "GraphFrames PageRank"):
+        graph = GraphFrame(vertex_frame, edge_frame)
+        return stage_parquet(
+            graph.pageRank(resetProbability=reset_probability, maxIter=max_iter).vertices.select("id", "pagerank"),
+            "pagerank",
+        )
 
 
 def build_metrics(

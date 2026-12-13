@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..common.runtime import finite_number, positive_int
-from ..common.spark import stage_parquet
+from ..common.spark import algorithm_stage, stage_parquet, staging_path
 
 @dataclass(frozen=True)
 class ALSParams:
@@ -121,7 +121,13 @@ def fit_model(
     )
     try:
         training.count()
-        return build_estimator(params, seed=seed, blocks=blocks).fit(training)
+        with algorithm_stage(interactions.sparkSession, "ALS fit"):
+            model = build_estimator(params, seed=seed, blocks=blocks).fit(training)
+            # Factor files are small relative to interactions. Reloading detaches
+            # the returned model before releasing ALS's internal persisted RDDs.
+            path = staging_path(interactions.sparkSession, "als_factors")
+            model.write().save(path)
+            return load_model(path)
     finally:
         training.unpersist(blocking=False)
 
@@ -146,6 +152,8 @@ def model_summary(model, params: ALSParams, seed: int, input_frame=None, blocks:
         "checkpoint_interval": 10,
         "intermediate_storage_level": "MEMORY_AND_DISK",
         "final_storage_level": "MEMORY_AND_DISK",
+        "returned_factor_representation": "staged_parquet",
+        "backend_cache_lifetime": "fit_scope",
         "recommendation_block_size": model.getBlockSize(),
     }
     from pyspark.sql import functions as F

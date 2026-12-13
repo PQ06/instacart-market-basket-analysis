@@ -91,7 +91,6 @@ if master.startswith("spark://"):
         .config("spark.driver.host", socket.gethostname())
         .config("spark.driver.bindAddress", "0.0.0.0"))
 spark = builder.getOrCreate()
-spark.sparkContext.setLogLevel("WARN")
 t_ready = time.monotonic()
 try:
     prior = spark.read.parquet(prior_path).select("order_id", "product_id", "reordered")

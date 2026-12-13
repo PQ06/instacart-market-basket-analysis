@@ -18,6 +18,8 @@ from datetime import datetime, timezone
 import json
 import math
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -118,7 +120,7 @@ def run_live(args: argparse.Namespace) -> int:
             "-m",
             "src.module1.producer",
             "--feed",
-            str(args.feed),
+            args.feed.as_posix(),
             "--bootstrap",
             "kafka:29092",
             "--topic",
@@ -159,7 +161,7 @@ def run_live(args: argparse.Namespace) -> int:
             "--duration-seconds",
             str(args.duration_seconds),
             "--output",
-            str(args.output),
+            args.output.as_posix(),
             "--mongo-top-k-per-window",
             str(args.top_k),
         ],
@@ -289,6 +291,8 @@ def _non_empty_total(rows: list[dict]) -> int:
 
 
 def run_recovery(args: argparse.Namespace) -> int:
+    if args.duration_seconds is None:
+        args.duration_seconds = yaml.safe_load((ROOT / "config/pipeline.yaml").read_text())["timeouts"]["acceptance"]["checkpoint_recovery_duration"]
     if args.duration_seconds < 15:
         raise ValueError("Recovery runs require at least 15 seconds")
 
@@ -335,6 +339,7 @@ def run_recovery(args: argparse.Namespace) -> int:
             "run",
             "--topic",
             topic,
+            "--available-now",
             "--checkpoint-id",
             checkpoint_id,
             "--trigger-interval",
@@ -342,7 +347,7 @@ def run_recovery(args: argparse.Namespace) -> int:
             "--duration-seconds",
             str(args.duration_seconds),
             "--output",
-            str(args.output),
+            args.output.as_posix(),
         ],
         capture=True,
     )
@@ -359,6 +364,7 @@ def run_recovery(args: argparse.Namespace) -> int:
             "run",
             "--topic",
             topic,
+            "--available-now",
             "--checkpoint-id",
             checkpoint_id,
             "--trigger-interval",
@@ -366,7 +372,7 @@ def run_recovery(args: argparse.Namespace) -> int:
             "--duration-seconds",
             str(args.duration_seconds),
             "--output",
-            str(args.output),
+            args.output.as_posix(),
         ],
         capture=True,
     )
@@ -449,7 +455,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     live.add_argument("--output", type=Path, default=Path("results/module3/smoke"))
     live.add_argument("--top-k", type=int, default=20)
     recovery = commands.add_parser("recovery", help="run the checkpoint recovery smoke")
-    recovery.add_argument("--duration-seconds", type=int, default=25)
+    recovery.add_argument("--duration-seconds", type=int)
     recovery.add_argument("--output", type=Path, default=Path("results/module3/recovery"))
     arguments = parser.parse_args(argv)
     if arguments.scenario == "live":

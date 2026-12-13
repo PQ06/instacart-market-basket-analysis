@@ -74,7 +74,12 @@ bash scripts/k8s/minikube_demo.sh --mode fixture
 ## Single Source of Truth (`config/pipeline.yaml`)
 
 All dataset, resource, model, streaming, and dashboard knobs live in [`config/pipeline.yaml`](config/pipeline.yaml):
-- `profiles.full`: `executor_memory="1536m"`, `driver_memory="1280m"`, `total_cores=4`, `shuffle_partitions=24`, `als_blocks=16`
+- `profiles.full`: `executor_memory="1536m"`, `driver_memory="1280m"`, `total_cores=4`, `shuffle_partitions=24`
+- Driver heaps are resolved before JVM startup from YAML; Compose does not supply a competing driver-memory flag. Retained summaries include the actual JVM maximum heap.
+- A single configured ALS trial selects parameters without pilot/full-selection fits. ALS factors and PageRank outputs are materialized before their newly persisted backend RDDs are released; SQL-view cleanup is not used as a substitute.
+- Both full-prior and internal-history graphs use the partition budget in models.graph.partitions. Dataset synthesis, analytics and model choices each have one canonical section; the full profile contains only shared batch resource settings. CI can explicitly use smaller fixture limits.
+- Console logs keep warnings and errors, plus application stage summaries. Spark event logs remain available for detailed execution analysis; they are not live-demo presentation content.
+
 - `models.als` & `models.ranker`: `rank=32`, `alpha=10.0`, `strength_col="strength_log"`, `max_iter=20`, `reg_param=0.05`, `max_train_users=15000`
 - `models.hybrid`: default `(alpha=0.5, beta=0.2, gamma=0.3)`, `output_top_k=20`, and 5-arm `ablation_weights` sweep
 - `streaming` & `streaming.live`: `30s/120s` live windows (`10s` slide, `30s` watermark, `5s` trigger, `max_offsets_per_trigger=3000`), `instacart.events.dlq`, `spark_total_cores=2`, `spark_executor_memory="768m"`

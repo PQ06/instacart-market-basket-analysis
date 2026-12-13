@@ -149,6 +149,8 @@ def run_cli(root: Path, config: Config, output_root: str, run_id: str, model_ver
         model_version,
         "--graph-version",
         graph_version,
+        "--graph-partitions",
+        str(config.graph_partitions),
         "--pilot-users",
         "20",
         "--max-trials",
