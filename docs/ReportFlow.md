@@ -23,10 +23,10 @@ Framed through the Big Data 5Vs, **volume** comes from 33.82M historical order l
 \midrule
 Query join speed & \textbf{7.10$\times$ faster} (16.12 s $\rightarrow$ 2.27 s) & Spark SQL Broadcast-Hash join (0 B spill vs.\ 433 MB) \\
 Selective scan I/O & \textbf{108.6$\times$ less I/O} (141.9 $\rightarrow$ 1.31 MB) & Apache Iceberg 1.12 Avro manifest min/max pruning \\
-Write \& cluster stability & \textbf{9,170 tasks, 0 fails} (9.7 GiB peak) & Sorted clustered writes (1/task), 9+2 RDD cleanup \\
-Storage \& stream durability & \textbf{RF=2 failover} + 20/20 dedup on kill & 2 HDFS DataNodes, Spark checkpoints, \texttt{MERGE INTO} \\
-Serving freshness & \textbf{0 Spark online}; compound \texttt{IXSCAN} & Lease-locked atomic MongoDB rename ($\le$40 blend) \\
-Ranking \& discovery & \textbf{0.422 NDCG@10} (+9.1\%); \textbf{226$\times$} reach & 10-feature fusion ($\le$90/user) + implicit ALS \\
+Write \& cluster stability & \textbf{9,170 tasks, 0 fails} (9.7 GiB peak) & 1 open writer/task; 11 leaked backend RDDs freed \\
+Storage \& stream durability & \textbf{RF=2 failover} + 100\% dedup on kill & 2 HDFS DataNodes, Spark checkpoints, \texttt{MERGE INTO} \\
+Serving freshness & \textbf{0 Spark online}; indexed \texttt{IXSCAN} & Lease-locked atomic MongoDB rename ($\le$40 blended) \\
+Ranking \& discovery & \textbf{0.422 NDCG@10} (+9.1\%); \textbf{226$\times$} reach & 10-feature fusion ($\le$90 candidates/user) + ALS \\
 \bottomrule
 \end{tabular}
 \caption[Executive summary of headline verified results]{Top six verified systems and recommendation outcomes across the full 33.82M-row pipeline on a 4-core, 15 GiB zero-swap host.}
@@ -54,7 +54,14 @@ A natural architectural question is why this system pairs a Lambda architecture 
 
 Two workload properties rule out pure Kappa on bounded hardware. First, our batch layer executes global iterative algorithms over the entire historical corpus: implicit Alternating Least Squares (ALS) performs 10 alternating block-matrix passes over 32.43 million prior purchase lines, and GraphFrames PageRank performs 10 iterative message-passing rounds over a co-purchase graph constructed from 238.43 million raw basket pairs. Incremental streaming approximations of global matrix factorization and stationary graph centrality either accumulate unbounded state or drift from exact global statistics. Second, retraining and evaluating next-basket models requires strict, reproducible chronological snapshots where held-out evaluation baskets are provably excluded from every shared feature. Maintaining an immutable historical batch layer alongside a bounded-state streaming layer solves both constraints directly without forcing streaming operators to retain multi-month interaction histories.
 
-Replacing plain HDFS Parquet directories with Apache Iceberg 1.12.0 solves three operational weaknesses of raw Parquet: (1) Hive-style directory pruning breaks whenever queries wrap timestamp columns in date functions, (2) raw Parquet directories offer no atomic row-level `MERGE INTO` updates or cancellation tombstones for late streaming corrections, and (3) streaming micro-batch appends without atomic compaction and snapshot expiration degrade HDFS NameNode metadata over time.
+Replacing plain HDFS Parquet directories with Apache Iceberg 1.12.0 solves three operational weaknesses of raw Parquet: (1) Hive-style directory pruning breaks whenever queries wrap timestamp columns in date functions, (2) raw Parquet directories offer no atomic row-level `MERGE INTO` updates or cancellation tombstones for late streaming corrections, and (3) streaming micro-batch appends without atomic compaction and snapshot expiration degrade HDFS NameNode metadata over time. Figure \ref{fig:arch} gives the complete end-to-end topology before Chapters 2--4 examine each layer in detail.
+
+\begin{figure}[htbp]
+\centering
+\diagram{architecture}
+\caption[End-to-end Lambda and Apache Iceberg architecture]{Decoupled batch, speed, lakehouse ACID, and serving paths sharing product identifiers while isolating compute and state.}
+\label{fig:arch}
+\end{figure}
 
 ## Zero-Swap Resource Boundary and Cross-Owner Consistency Model
 
@@ -168,14 +175,7 @@ Two modeling design decisions directly reflect distributed systems constraints:
 
 ## Lambda + Iceberg Architecture and Exact 15 GiB Memory Accounting
 
-Figure \ref{fig:arch} illustrates the complete Lambda and Apache Iceberg 1.12.0 architecture. Cleaned relational tables and deterministic replay feeds land on HDFS under a Hadoop-backed Iceberg catalog. Spark batch jobs \citep{armbrust2015} compute prior product, department, user, and hour-of-day KPIs (verifying exact prior-only 24-hour department pivot and unpivot row-count parity across all 32,434,489 prior lines, alongside 7-day rolling department aggregations over ordinal days $d-6$ through $d$), materialize reusable user features back into Iceberg, fit ALS, GraphFrames PageRank \citep{dave2016}, and the Stage-2 logistic ranker, and publish validated snapshots to MongoDB. Preserving strict entity grains across every join (order--product facts, user aggregates, user--product candidates, and product-level PageRank) prevents silent join fanout and distorted denominators. In parallel, Kafka ingests purchase and cancellation events for Spark Structured Streaming \citep{armbrust2018,sparkguide} and incremental Iceberg reconciliation.
-
-\begin{figure}[htbp]
-\centering
-\diagram{architecture}
-\caption[End-to-end Lambda and Apache Iceberg architecture]{Decoupled batch, speed, lakehouse ACID, and serving paths sharing product identifiers while isolating compute and state.}
-\label{fig:arch}
-\end{figure}
+Figure \ref{fig:arch} in Section 1.2 outlines the complete Lambda and Apache Iceberg 1.12.0 topology. Cleaned relational tables and deterministic replay feeds land on HDFS under a Hadoop-backed Iceberg catalog. Spark batch jobs \citep{armbrust2015} compute prior product, department, user, and hour-of-day KPIs while preserving strict entity grains across every join (order--product facts, user aggregates, user--product candidates, and product-level PageRank) to prevent silent join fanout and distorted denominators. Batch jobs then materialize reusable user features back into Iceberg, fit ALS, GraphFrames PageRank \citep{dave2016}, and the Stage-2 logistic ranker, and publish validated snapshots to MongoDB. In parallel, Kafka ingests purchase and cancellation events for Spark Structured Streaming \citep{armbrust2018,sparkguide} and incremental Iceberg reconciliation.
 
 Running HDFS, Kafka, MongoDB, Spark Master, two Spark Workers, and FastAPI concurrently on a 15 GiB host with zero swap immediately exposes why default container ergonomics fail: uncapped JVM heaps across Kafka, HDFS, and Spark reserve more than 5 GiB before a single Spark executor starts, causing kernel OOM kills mid-shuffle. Table \ref{tab:memory-budget} accounts for every container memory ceiling explicitly. Nominal JVM heaps plus MongoDB's 1.5 GiB WiredTiger cache and the active batch Spark job sum to **9,088 MiB (8.875 GiB)** across Kafka, HDFS (NameNode plus two `RF=2` DataNodes), Spark, and MongoDB. Measured peak host RSS reaches **9.7 GiB** due to JVM metaspace, native off-heap buffers, Python worker processes, and Linux OS page cache, leaving over 5 GiB of headroom against the 15 GiB zero-swap wall and settling to **6.6 GiB steady-state live RAM** once batch completes (`9,170` Spark tasks, `0` failures).
 
@@ -235,7 +235,8 @@ Apache Iceberg 1.12.0 runs on HDFS using its `HadoopCatalog` metadata tree: a po
 Two severe out-of-memory failures surfaced only at full 33.82M-row scale and required generalizable distributed fixes rather than larger hardware:
 
 1. **Clustered sorted Iceberg writes (fixing ~60 open Parquet writers/task):** Writing 33.82M event rows partitioned by calendar day with Spark's default unsorted fanout writer forces each task to maintain dozens of open Parquet row-group buffers simultaneously (up to ~60 columnar buffers across two concurrent tasks per executor), immediately exhausting 1,536 MiB heaps. Repartitioning and sorting input rows by partition key while disabling fanout forces Iceberg's clustered writer to hold **exactly one open columnar writer per task**, committing all 7 Iceberg tables cleanly in roughly 3 minutes (Figure \ref{fig:lakehouse-write}).
-2. **Breaking Catalyst lineages and reclaiming leaked MLlib/GraphX RDDs:** Wide multi-stage DataFrames should never be cached with disk-only RDD persistence; materializing stage outputs to HDFS Parquet cleanly cuts Catalyst execution lineages. Equally important, calling DataFrame unpersist in PySpark only evicts entries from Spark SQL's cache manager; it does **not** release internal Scala RDDs registered directly on `SparkContext` by `ALS` or GraphX `PageRank`. Wrapping iterative algorithms in a lifecycle scope that materializes outputs to Parquet, reloads them cleanly, and diffs the persistent RDD registry before and after scope exit deterministically freed **9 GraphX** and **2 MLlib** leaked backend RDDs. In addition, bounding Spark UI retention (50 jobs, 100 stages, 50 SQL executions) prevented silent driver heap accumulation across long multi-stage runs.
+2. **Breaking Catalyst lineages and reclaiming leaked MLlib/GraphX RDDs:** Wide multi-stage DataFrames should never be cached with disk-only RDD persistence (which retains the Catalyst lineage and row-oriented JVM serialization); materializing stage outputs to HDFS Parquet truncates the DAG cleanly in compressed columnar blocks. Equally important, calling DataFrame unpersist in PySpark only evicts entries from Spark SQL's cache manager; it does **not** release internal Scala RDDs registered directly on `SparkContext` by `ALS` or GraphX `PageRank`. Wrapping iterative algorithms in a lifecycle scope that materializes outputs to Parquet, reloads them cleanly, and diffs the persistent RDD registry before and after scope exit deterministically freed **9 GraphX** and **2 MLlib** leaked backend RDDs. In addition, bounding Spark UI retention (50 jobs, 100 stages, 50 SQL executions) prevented silent driver heap accumulation across long multi-stage runs.
+3. **HDFS `RF=2` replication and DataNode failover:** Because our 15 GiB host cannot fit a 3-DataNode rack without starving Spark executors, HDFS runs two DataNodes with replication factor `RF=2` (1 s heartbeats, 6 s stale-node detection, and `avoid.read.stale.datanode = true`), reserving `RF=3` for multi-rack production clusters. When one DataNode is stopped during the live failover drill, the NameNode marks it stale and WebHDFS redirects reads seamlessly to the surviving replica (verified via byte-identical `SHA-256` digests), while blocks remain in an under-replicated state until the second DataNode rejoins.
 
 \begin{figure}[htbp]
 \centering
@@ -247,7 +248,7 @@ Two severe out-of-memory failures surfaced only at full 33.82M-row scale and req
 \FloatBarrier
 ## Controlled Physical-Plan Verification on Apache Iceberg 1.12.0
 
-A sharp systems question is whether Spark's Adaptive Query Execution (AQE) and automatic broadcast threshold (10 MB) would hide physical-plan differences during benchmarking. While AQE and auto-broadcast remain **enabled in production batch jobs**, our physical-plan benchmark arms explicitly disable AQE and automatic broadcast inside isolated test sessions so Sort-Merge vs.\ Broadcast-Hash measures the exact physical operator difference cleanly. Every benchmark verifies `SHA-256`-identical aggregated outputs across three measured repetitions (after one warmup) on the live Iceberg 1.12.0 cluster (Figures \ref{fig:catalyst-plan}--\ref{fig:iceberg-bench} and Table \ref{tab:iceberg-bench}).
+A sharp systems question is whether Spark's Adaptive Query Execution (AQE) and automatic broadcast threshold (10 MB) would hide physical-plan differences during benchmarking. While AQE and auto-broadcast remain **enabled in production batch jobs**, our physical-plan benchmark arms explicitly disable AQE and automatic broadcast inside isolated test sessions so Sort-Merge vs.\ Broadcast-Hash measures the exact physical operator difference cleanly. Every benchmark verifies `SHA-256`-identical aggregated outputs across three measured repetitions (after one warmup) on the live Iceberg 1.12.0 cluster using **24 shuffle partitions** (replacing Spark's default 200 to avoid tiny-task scheduling overhead on 4 cores while keeping per-partition shuffle buffers bounded; Figures \ref{fig:catalyst-plan}--\ref{fig:iceberg-bench} and Table \ref{tab:iceberg-bench}).
 
 \begin{figure}[htbp]
 \centering
@@ -280,18 +281,18 @@ Repeated Iceberg aggregation & Uncached: 2.158 s & Explicit cache reuse: 2.095 s
 \label{tab:iceberg-bench}
 \end{table}
 
-Three engineering findings emerge directly from Table \ref{tab:iceberg-bench}. First, contrasting the 795K-row local run (1.041 s vs.\ 1.062 s) against the 32.43M-row cluster run (16.117 s vs.\ 2.271 s) proves why physical plans cannot be extrapolated from small datasets: broadcast distribution only pays off once fact-table shuffle and disk spill dominate execution. Second, under plain Parquet (Appendix C), wrapping a timestamp column in a date expression defeated Hive directory pruning and incurred a 22.25$\times$ penalty; Iceberg's manifest evaluator inspects per-file min/max bounds inside Avro manifests and prunes 64 of 67 files *before opening a single Parquet footer*, compressing equivalent 7-day queries down to 1.31 MB across 3 tasks (1.31$\times$ parity). Third, explicit Spark caching must be weighed against warm Linux OS page caches: when uncached and cached reuse differ by only 63 ms (2.158 s vs.\ 2.095 s), pinning executor memory competes needlessly with joins and iterative ML.
+Three engineering findings emerge directly from Table \ref{tab:iceberg-bench}. First, contrasting the 795K-row local run (1.041 s vs.\ 1.062 s) against the 32.43M-row cluster run (16.117 s vs.\ 2.271 s) proves why physical plans cannot be extrapolated from small datasets: broadcast distribution only pays off once fact-table shuffle and disk spill dominate execution. Second, in our separate historical plain-Parquet baseline (Appendix C, within-environment ratio), wrapping a timestamp column in a date expression defeated Hive directory pruning and incurred a 22.25$\times$ penalty; Iceberg's manifest evaluator inspects per-file min/max bounds inside Avro manifests and prunes 64 of 67 files *before opening a single Parquet footer*, compressing equivalent 7-day queries down to 1.31 MB across 3 tasks (1.31$\times$ parity). Third, explicit Spark caching must be weighed against warm Linux OS page caches: when uncached and cached reuse differ by only 63 ms (2.158 s vs.\ 2.095 s), pinning executor memory competes needlessly with joins and iterative ML.
 
 \FloatBarrier
 # Event-Time Streaming, Lakehouse ACID, Fault Isolation, and Serving
 
 ## Dual-Horizon Demand Scoring and RocksDB Stateful Execution
 
-Aggregate volume alone cannot distinguish an emerging store surge from steady background demand. Figure \ref{fig:demand-patterns} illustrates two products with identical 120-second net counts ($C_l = 20$): the first concentrates 10 purchases into the latest 30 seconds, while the second records only 2. Combining short and long horizons ($S = 30\text{ s}$, $L = 120\text{ s}$) yields a volume-regularized burst velocity score:
+Aggregate volume alone cannot distinguish an emerging store surge from steady background demand. Figure \ref{fig:demand-patterns} illustrates two products with identical 120-second net counts ($C_l = 20$): the first concentrates $C_s = 10$ purchases into the latest 30 seconds, while the second records only $C_s = 2$. Combining short-horizon net count $C_s$ ($S = 30\text{ s}$) and long-horizon net count $C_l$ ($L = 120\text{ s}$) yields a volume-regularized burst velocity score:
 
 $$v = \frac{(L/S)\, C_s}{C_l + 1} \ln(1 + C_s),$$
 
-producing **4.567** for the emerging burst versus **0.419** for dispersed demand (the $\ln(1 + C_s)$ factor prevents a single isolated purchase from outranking a genuine surge). Within each finalized window, velocity and log-scaled long volume are max-normalized into $[0, 1]$ and blended ($0.7 / 0.3$).
+where $(L/S)\,C_s/(C_l+1)$ measures short-to-long rate acceleration and $\ln(1 + C_s)$ dampens single-event noise, producing **4.567** for the emerging burst versus **0.419** for dispersed demand. Within each finalized window, velocity and log-scaled long volume are max-normalized into $[0, 1]$ and blended ($0.7 / 0.3$).
 
 Three streaming state-management choices keep the speed layer bounded inside two 768 MiB executors:
 
@@ -315,7 +316,7 @@ Three streaming state-management choices keep the speed layer bounded inside two
 
 ## Backpressure Admission, Quarantine, and Fault Isolation
 
-Under a 2,000 events/s burst, unbounded micro-batches would overwhelm 768 MiB executors. Capping Kafka offset admission at **3,000 offsets per 5-second trigger** (~600 events/s nominal ceiling) forces traffic surges to buffer durably inside Kafka's 4 topic partitions rather than crashing Spark (Figure \ref{fig:backpressure}). Note that **draining Kafka lag is distinct from evicting RocksDB state**: zero consumer lag only proves that Spark caught up to the offset frontier, whereas RocksDB rows expire solely when newer event timestamps push the watermark past `window end + 30 s`.
+Under a 2,000 events/s burst, unbounded micro-batches would overwhelm 768 MiB executors. Producers key Kafka messages by `user_id` across **4 topic partitions**, preserving per-user event order within each partition while distributing load evenly across Spark tasks. Capping Kafka offset admission at **3,000 offsets per 5-second trigger** (~600 events/s nominal ceiling) forces traffic surges to buffer durably inside those 4 partitions rather than crashing Spark (Figure \ref{fig:backpressure}). Note that **draining Kafka lag is distinct from evicting RocksDB state**: zero consumer lag only proves that Spark caught up to the offset frontier, whereas RocksDB rows expire solely when newer event timestamps push the watermark past `window end + 30 s`.
 
 \begin{figure}[htbp]
 \centering
@@ -345,7 +346,7 @@ The table uses hidden daily partitioning (`days(event_ts)`) and a table-property
 
 Two Lakehouse storage engineering properties warrant explicit attention:
 
-1. **Crash-safe idempotent offset bookmarking:** Per-partition Kafka next-offset bookmarks are stored in Iceberg table properties via `ALTER TABLE ... SET TBLPROPERTIES` *after* the `MERGE INTO` snapshot commits. Because the table merge and property update are two separate commits, a crash between them causes the next sync to re-read the fenced Kafka offset range, an outcome that is **provably safe solely because `MERGE INTO` with terminal tombstones is idempotent**.
+1. **Copy-on-Write (`CoW`) merge semantics and crash-safe offset bookmarking:** Because the Lakehouse is read-heavy for batch analytics and `VERSION AS OF` audits, the table uses Iceberg's default **`copy-on-write` (`CoW`)** merge mode, rewriting only the affected daily Parquet data files during `MERGE INTO` so downstream Spark reads incur zero read-time delete-file merge overhead (high-frequency scattered updates in production would switch to `merge-on-read` with background compaction). Per-partition Kafka next-offset bookmarks are stored in Iceberg table properties via `ALTER TABLE ... SET TBLPROPERTIES` *after* the `MERGE INTO` snapshot commits. Because the table merge and property update are two separate commits, a crash between them causes the next sync to re-read the bounded Kafka offset range `[start, end)`, an outcome that is **provably safe solely because `MERGE INTO` with terminal tombstones is idempotent**.
 2. **Time-travel diffs and small-file maintenance:** Because incremental micro-batch syncs generate small Parquet files on HDFS, explicit compaction (`rewrite_data_files` whenever at least 2 input files accumulate) merges physical files while `expire_snapshots` (retaining the last 5 snapshots) bounds metadata growth. Time-travel queries (`VERSION AS OF`) verify before-and-after active versus tombstone row counts across snapshots without mutating logical contents.
 
 \begin{figure}[htbp]
@@ -375,7 +376,7 @@ For each request, FastAPI reads at most 20 personal recommendations and 20 live 
 
 $$S(u,p) = \alpha \hat{s}(u,p) + \beta \widehat{\mathrm{PR}}(p) + \gamma \hat{T}(p),$$
 
-with $(\alpha, \beta, \gamma) = (0.5, 0.2, 0.3)$ for warm users and $(0, 0, 1)$ for unseen cold users (Figure \ref{fig:user-freshness}). Here $\widehat{\mathrm{PR}}(p)$ supplies a catalog centrality prior for trend-only candidates lacking a personal batch score. *(Production hardening boundary: the current min-max normalizer suppresses constant vectors where $\min = \max$ but does not yet enforce a minimum raw-volume floor; production traffic would add a volume gate to avoid amplifying low-count noise.)*
+where $\hat{s}(u,p)$ is the min-max normalized personal batch score, $\widehat{\mathrm{PR}}(p)$ is the normalized global product PageRank, and $\hat{T}(p)$ is the normalized live trend score, with $(\alpha, \beta, \gamma) = (0.5, 0.2, 0.3)$ for warm users and $(0, 0, 1)$ for unseen cold users (Figure \ref{fig:user-freshness}). Here $\widehat{\mathrm{PR}}(p)$ supplies a catalog centrality prior for trend-only candidates lacking a personal batch score. *(Production hardening boundary: the current min-max normalizer maps constant vectors where $\min = \max$ to `0.0` but does not yet enforce a minimum raw-volume floor; production traffic would add a volume gate to avoid amplifying low-count noise.)*
 
 \begin{figure}[htbp]
 \centering
@@ -391,7 +392,7 @@ with $(\alpha, \beta, \gamma) = (0.5, 0.2, 0.3)$ for warm users and $(0, 0, 1)$ 
 
 ## Offline Recommendation Quality and Weight Sensitivity
 
-All offline recommendation metrics (`NDCG@K` \citep{jarvelin2002}) are evaluated on the official held-out next-basket split across **131,209** users (122,607 with at least one reordered truth item; 107,008 with at least one new-to-user truth item). Table \ref{tab:evaluation} and Figures \ref{fig:subgroups}--\ref{fig:ablation} report the unified results from the live full-cluster run alongside the baseline receipts.
+All offline recommendation metrics (`NDCG@K` \citep{jarvelin2002}) are evaluated on the official held-out next-basket split across **131,209** users (122,607 with at least one reordered truth item; 107,008 with at least one new-to-user truth item). Table \ref{tab:evaluation} and Figures \ref{fig:subgroups}--\ref{fig:ablation} report the unified results from the live full-cluster run alongside the baseline evaluation artifacts.
 
 \begin{table}[htbp]
 \centering
@@ -417,7 +418,7 @@ Personal frequency & 0.38676 & 0.49610 & 0.00060 & 34,881 \\
 \label{fig:subgroups}
 \end{figure}
 
-Two findings justify multi-signal fusion over any single baseline. On repeat purchases, fusing recency, streaks, cycle alignment, user priors, ALS, and graph signals lifts overall `NDCG@10` by **+9.1\%** over personal frequency (0.42200 vs.\ 0.38676) and lifts reordered `NDCG@10` to **0.54184**. Because personal history features carry **81.6\%** of the linear ranker's normalized weight (Appendix A), Stage 2 naturally prioritizes high-confidence repeat staples while unseen-item discovery relies on Stage-1 ALS/graph candidate inclusion and online PageRank/trend blending; on new-to-user ground truth, standalone ALS matches global popularity (0.02645 vs.\ 0.02623) while expanding catalog discovery reach **226$\times$** (2,264 vs.\ 10 distinct products).
+Two findings justify multi-signal fusion over any single baseline. On repeat purchases, fusing recency, streaks, cycle alignment, user priors, ALS, and graph signals lifts overall `NDCG@10` by **+9.1\%** over personal frequency (0.42200 vs.\ 0.38676) and lifts reordered `NDCG@10` to **0.54184**. Because user--item history features carry **70.0\%** of the linear ranker's normalized weight (**88.0\%** including user-level priors, Appendix A), Stage 2 naturally prioritizes high-confidence repeat staples while unseen-item discovery relies on Stage-1 ALS/graph candidate inclusion and online PageRank/trend blending; on new-to-user ground truth, standalone ALS matches global popularity (0.02645 vs.\ 0.02623) while expanding catalog discovery reach **226$\times$** (2,264 vs.\ 10 distinct products).
 
 \begin{figure}[htbp]
 \centering
@@ -440,7 +441,7 @@ Rather than replaying static caches, the Web Control Room executes real Spark, K
 \textbf{Control Room tab} & \textbf{Live experiment executed} & \textbf{Observed pass criterion} \\
 \midrule
 \textbf{1 · Compute \& Plans} & Compare Iceberg Sort-Merge vs.\ Broadcast, 7-day scans, and sequential Spark vs.\ Pandas under equal 2,048 MiB RSS budget. & Verified output parity first; report total Spark Driver + Worker RSS alongside single-process Pandas RSS. \\
-\textbf{2 · Stream \& Recovery} & Inject 660-record quality wave (600 base incl.\ 30 malformed + 60 dup), 400-record cancel wave (199 pairs + 1 marker + 1 poison), 12,240-record burst (2,000/s), and kill-restart (20 seed + 500 new + 20 replay). & Poison $\rightarrow$ DLQ; matched cancels net to 0; Kafka lag drains separately from RocksDB eviction; restart retains query identity and suppresses all 20 replays. \\
+\textbf{2 · Stream \& Recovery} & Inject 660-record quality wave (600 base incl.\ 30 malformed + 60 dup), 400-record cancel wave (199 pairs + 1 watermark sentinel + 1 poison), 12,240-record burst (2,000/s), and kill-restart (20 seed + 500 new + 20 replay). & Poison $\rightarrow$ DLQ; matched cancels net to 0; Kafka lag drains separately from RocksDB eviction; restart retains query identity and suppresses all 20 replays. \\
 \textbf{3 · Lakehouse ACID \& Storage} & Sync Kafka stream into Iceberg live-events table, run \texttt{VERSION AS OF} snapshot diff, trigger small-file compaction, and execute the live HDFS \texttt{RF=2} DataNode failover drill. & Tombstones preserve cancellations against replayed purchases; compaction shrinks small files with identical row counts; killing 1 of 2 DataNodes preserves byte-identical (\texttt{SHA-256}) WebHDFS reads. \\
 \textbf{4 · Lambda Serving} & Freeze batch model \& graph versions; run 30-request (4-worker) \texttt{IXSCAN} explain probe; inject +1,000 rush for warm user and Cold User 999999999. & Confirmed \texttt{IXSCAN} on compound B-tree index (zero \texttt{COLLSCAN}); only trend window advances; stacked $\alpha|\beta|\gamma$ bars explain exact rank shifts. \\
 \bottomrule
@@ -478,6 +479,7 @@ Serving publication & Staged MongoDB rename + \texttt{IXSCAN} & Direct upserts /
 
 Every operational boundary is explicitly separated between **verified controls** and **configured or untested production scale-out requirements**:
 
+- **Deployment monitoring and observability:** Every container in `compose.yaml` exposes a native liveness healthcheck (Kafka broker readiness, HDFS NameNode/DataNode HTTP ports, Spark Master/Workers, MongoDB `ping`, and FastAPI `/health`). During live operation, the Control Room polls Docker container RSS/CPU, Spark Standalone Master REST (`:8080`), HDFS NameNode JMX (`:9870`, live/dead DataNodes and `RF=2` replication), Kafka consumer-group lag, Spark Streaming watermark/RocksDB state metrics, and MongoDB `explain` plans directly, avoiding the RAM overhead of a separate Prometheus + Grafana stack on the 15 GiB host while keeping those exact JMX/REST endpoints ready for Prometheus scraping in multi-node production.
 - **Privacy, retention, and namespace governance:** The public Instacart dataset contains only anonymized integer identifiers with no personally identifiable information (PII). Kafka enforces bounded log retention (24 hours / 2 GiB delete policy), Iceberg expires old snapshots (retaining the last 5) after small-file compaction, MongoDB expires stale trend bundles via TTL indexes, and Kubernetes manifests isolate workloads inside a dedicated namespace. Role-based access control (Kerberos/Ranger), TLS encryption in transit, and hot/cold storage tiering are documented as production governance layers beneath Iceberg rather than simulated on the local container stack.
 - **Kubernetes portability:** An 8-pod single-host Minikube deployment (7 infrastructure pods plus 1 serving API pod, Figure \ref{fig:k8s}) validates container orchestration, service discovery, persistent storage, and sequential execution of all six pipeline stages in fixture mode.
 - **Single-host to multi-node scaling boundary:** All full-scale measurements ran on one physical 4-core, 15 GiB RAM (0 B swap) host. While every distributed mechanism (broadcast joins, Iceberg manifest pruning, clustered sorted writes, 96-partition graph shuffles, RocksDB watermarks, and atomic staged promotion) transfers unchanged to multi-node YARN or Kubernetes clusters, horizontal throughput scaling must be re-measured across independent hosts where network shuffle bandwidth, HDFS rack locality, multi-broker Kafka replication (`RF=3`), and concurrent Iceberg REST/Nessie catalog commits dominate.
@@ -491,7 +493,12 @@ Every operational boundary is explicitly separated between **verified controls**
 
 ## Conclusion
 
-Across all five modules, reliable scaling depends on controlling the true **unit of work**: one basket line expands quadratically into graph pairs, one stream event replicates across 12 window panes, a duplicate ID adds zero demand, an empty Kafka queue does not close an event-time window, and a container restart does not prove recovery. Bounding intermediate work at two chokepoints ($\le 90$ candidates/user offline; $\le 40$ online) while enforcing broadcast plans, clustered Iceberg writes, backend RDD release, RocksDB watermarks, `MERGE INTO` tombstones, and compound `IXSCAN` serving lets the full 33.82M-row pipeline run deterministically inside 15 GiB with zero failures.
+Across all pipeline stages, reliable scaling depends on controlling the true **unit of work**: one basket line expands quadratically into graph pairs, one stream event replicates across 12 window panes, a duplicate ID adds zero demand, an empty Kafka queue does not close an event-time window, and a container restart does not prove recovery. Four core engineering conclusions summarize our experience:
+
+1. **Measure intermediate work, not raw input rows:** Quadratic co-purchase pairs and 12-pane streaming fanout dictate memory pressure far more than raw CSV size.
+2. **Bound expansion before adding hardware:** Capping Stage-1 retrieval ($\le 90$ candidates/user), enforcing sorted clustered writes (1 open writer/task), and reclaiming leaked JVM RDDs keep 33.82M rows deterministic inside 15 GiB.
+3. **Validate physical execution plans at real scale:** Broadcast-Hash joins delivered a 7.10$\times$ speedup at 32.43M rows after showing zero gain at 795K rows, while Iceberg manifest pruning cut 7-day read I/O by 108.6$\times$.
+4. **Separate every durability and state owner:** HDFS `RF=2` replication, Kafka offsets/DLQ, Spark RocksDB checkpoints, Iceberg `CoW` `MERGE INTO` tombstones, and atomic MongoDB collection swaps each guard one distinct failure boundary.
 
 \clearpage
 \appendix
@@ -552,10 +559,10 @@ All pipeline, model, streaming, and resource controls live in a single canonical
 Batch Spark cluster & 4 cores; $2\times 1{,}536$ MiB exec; 1,280 MiB driver; 24 parts & Sequential batch execution within 15 GiB host \\
 Live Spark Streaming & 2 cores; $2\times 768$ MiB exec; 3,000 offsets / 5 s & Bounded micro-batch memory under 2,000/s surges \\
 Streaming windows & Live: 30 s / 120 s (10 s slide, 30 s wm); Replay: 30 m / 120 m & Single-operator 12-pane signed burst detection \\
-Ingestion \& Iceberg & 65,536-row chunks; clustered sorted writer; 4-week scatter & Constant ingest RAM; 1 open Parquet writer/task \\
+Ingestion \& Iceberg & 2M-row CSV chunks; 65,536-row event batches; clustered writer & Constant ingest RAM; 1 open Parquet writer/task \\
 Stage-1 \& Graph bounds & 35 hist / 20 ALS / 15 graph (8$\times$10) / 20 pop; 96 edge parts & $\le 90$/user ($\le 18.56$M pairs); 238.43M-pair skew \\
 ALS \& Stage-2 Ranker & Rank 32, $\alpha=10$, $16\times 16$ blocks; 15K users, L2 0.05 & Leakage-free log-confidence factorization and ranking \\
-Daemon caps (containers) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1.5 GiB MongoDB cache & 8.375 GiB nominal cap; 9.7 GiB peak / 6.6 GiB live \\
+Daemon caps (containers) & 512 MiB Kafka/HDFS (3 nodes); 384 MiB Spark; 1.5 GiB MongoDB & 8.875 GiB nominal cap; 9.7 GiB peak / 6.6 GiB live \\
 \bottomrule
 \end{tabular}
 \caption[Canonical configuration parameters and container memory caps]{Single-source-of-truth parameters governing batch compute, streaming backpressure, lakehouse writes, and host memory safety.}
