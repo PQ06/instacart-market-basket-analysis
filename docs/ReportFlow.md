@@ -79,7 +79,7 @@ Two empirical distributions govern both modeling and infrastructure choices. Fir
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=.88\linewidth]{latex/figures/product-concentration.pdf}
+\includegraphics[width=.90\linewidth]{latex/figures/product-concentration.pdf}
 \caption[Cumulative product purchase concentration]{Cumulative prior purchase share across 49,688 catalog products: the top 1\% of SKUs generate 42.8\% of volume and the top 10\% generate 81.4\%.}
 \label{fig:concentration}
 \end{figure}
@@ -138,7 +138,7 @@ Co-purchase graph construction is the sharpest memory-skew bottleneck in grocery
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=.86\linewidth]{latex/figures/basket-expansion.pdf}
+\includegraphics[width=.90\linewidth]{latex/figures/basket-expansion.pdf}
 \caption[Quadratic basket-to-pair expansion skew]{Basket-size skew across 3.21M prior orders: baskets larger than 20 items represent 9.4\% of orders but generate 47.7\% of all 238.43M raw co-purchase pairs.}
 \label{fig:basket-expansion}
 \end{figure}
@@ -175,6 +175,7 @@ Two production OOM failures surfaced only at full 33.82M-row scale and required 
 \label{fig:lakehouse-write}
 \end{figure}
 
+\FloatBarrier
 ## Physical Query Plan Verification on Apache Iceberg 1.12.0
 
 To separate genuine physical-plan gains from hardware or caching noise, every batch optimization is verified against `SHA-256`-identical aggregated outputs across three measured repetitions (after one warmup) on the live Iceberg 1.12.0 cluster. Figure \ref{fig:catalyst-plan} contrasts Sort-Merge and Broadcast-Hash join plans, and Figure \ref{fig:iceberg-bench} reports the measured wall time, shuffle volume, spill, and scanned bytes.
@@ -212,7 +213,7 @@ Repeated Iceberg aggregation & Uncached: 2.158 s & Explicit cache reuse: 2.095 s
 
 Three architectural lessons emerge directly from Table \ref{tab:iceberg-bench}. First, comparing the 795K-row local run (`1.041 s` vs.\ `1.062 s`) against the 32.43M-row cluster run (`16.117 s` vs.\ `2.271 s`) proves why physical plans cannot be extrapolated from toy datasets: broadcasting only pays off once fact-table shuffle and spill dominate execution. Second, under plain Parquet (Appendix C), date expressions over timestamps failed to prune directories and suffered a 22.25$\times$ penalty; Iceberg 1.12.0 manifest min/max metadata prunes both equivalent 7-day queries down to 1.31 MB across 3 tasks, compressing the gap to 1.31$\times$. Third, explicit Spark caching must be weighed against warm Linux OS page caches: when uncached and cached reuse differ by only 63 ms (`2.158 s` vs.\ `2.095 s`), pinning memory in Spark executors competes needlessly with joins and iterative ML.
 
-\clearpage
+\FloatBarrier
 # Event-Time Streaming, Lakehouse ACID, Fault Isolation, and Serving
 
 ## Dual-Horizon Demand Scoring in One RocksDB Operator
@@ -225,7 +226,7 @@ producing **4.567** for the emerging burst versus **0.419** for dispersed demand
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=.86\linewidth]{latex/figures/demand-patterns.pdf}
+\includegraphics[width=.96\linewidth]{latex/figures/demand-patterns.pdf}
 \caption[Emerging burst vs.\ dispersed demand under identical 120-second volume]{Two products share $C_l = 20$ over 120 seconds, but the 30-second sub-window cleanly separates an active burst (4.567) from dispersed demand (0.419).}
 \label{fig:demand-patterns}
 \end{figure}
@@ -418,14 +419,14 @@ Global PageRank & Graph & 0.017 & Stationary GraphFrames PageRank over the co-pu
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=.90\linewidth]{latex/figures/feature-weights.pdf}
+\includegraphics[width=.88\linewidth]{latex/figures/feature-weights.pdf}
 \caption[Normalized Stage-2 feature importance weights]{Normalized absolute coefficient share across the ten Stage-2 features, color-coded by feature family: personal recency and streaks dominate overall ranking while graph and ALS signals drive complementary discovery.}
 \label{fig:feature-weights}
 \end{figure}
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=.86\linewidth]{latex/figures/recency.pdf}
+\includegraphics[width=.88\linewidth]{latex/figures/recency.pdf}
 \caption[Worked half-life recency decay comparison]{With half-life $h=5$ order positions, two recent purchases (orders 9 and 10) outrank three older purchases (orders 2, 5, and 9).}
 \label{fig:recency}
 \end{figure}
@@ -467,7 +468,7 @@ Before migrating to Apache Iceberg 1.12.0, an earlier isolated validation (`Oct 
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=.86\linewidth]{latex/figures/cache.pdf}
+\includegraphics[width=.90\linewidth]{latex/figures/cache.pdf}
 \caption[Historical cold plain-Parquet cache amortization model]{Historical Oct 2026 cold plain-Parquet reuse curve ($n=2$ break-even); warm OS page caches on the live Iceberg host compress this margin significantly.}
 \label{fig:cache}
 \end{figure}

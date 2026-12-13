@@ -134,10 +134,10 @@ def charts() -> None:
     fig, ax = plt.subplots(figsize=(10, 3.85))
     ax.bar([v - 0.19 for v in gx], row_share, width=0.36, color=NAVY, label="Item-row share")
     ax.bar([v + 0.19 for v in gx], pair_share, width=0.36, color=pair_colors, label="Pair-occurrence share (orange: >20 items)")
-    ax.annotate("Baskets >20 items: 9.4% of orders -> 47.7% of pairs", xy=(3.19, pair_share[-2]), xytext=(1.15, 47.0),
-                arrowprops={"arrowstyle": "->", "color": ORANGE, "lw": 1.6}, color=ORANGE, fontsize=13, fontweight="bold")
+    ax.annotate("Baskets >20 items:\n9.4% orders -> 47.7% pairs", xy=(3.19, pair_share[-2]), xytext=(2.55, 49.0),
+                arrowprops={"arrowstyle": "->", "color": ORANGE, "lw": 1.6}, color=ORANGE, fontsize=12.5, fontweight="bold")
     ax.set(xticks=gx, xticklabels=[g["basket_size"] for g in groups],
-           xlabel="Distinct products in a prior basket", ylabel="Share of total (%)", ylim=(0, 54))
+           xlabel="Distinct products in a prior basket", ylabel="Share of total (%)", ylim=(0, 59))
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="y", alpha=0.15)
     ax.set_axisbelow(True)
@@ -253,7 +253,7 @@ def charts() -> None:
     fw = live["ranker_evaluation"]["feature_weights"]
     fam_color = {"User-item": NAVY, "User prior": TEAL, "Item prior": SLATE, "Graph": ORANGE, "Collaborative": GOLD}
     fy = list(reversed(range(len(fw))))
-    fig, ax = plt.subplots(figsize=(10.2, 4.2))
+    fig, ax = plt.subplots(figsize=(10.2, 3.65))
     ax.barh(fy, [row["weight"] for row in fw], color=[fam_color[row["family"]] for row in fw], height=0.62)
     ax.set_yticks(fy, [row["feature"] for row in fw])
     ax.set(xlabel="Normalized |coefficient| share in Stage-2 logistic ranker", xlim=(0, 0.285))
