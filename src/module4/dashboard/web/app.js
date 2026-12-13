@@ -499,12 +499,16 @@
   }
 
   async function triggerEngineBenchmark() {
+    const btn = $("btn-live-bench");
+    if (btn?.disabled) return;
+    if (btn) { btn.disabled = true; btn.textContent = "Starting comparison…"; }
     try {
       const data = await apiRequest("/api/v1/benchmark/engines", { method: "POST" });
       renderEngineBenchmark(data);
       refreshEngineBenchmark();
     } catch (err) {
       $("pandas-vs-spark-box").innerHTML = `<p class="muted">Cannot launch live benchmark: ${esc(err.message)}</p>`;
+      if (btn) { btn.disabled = false; btn.textContent = "Run comparison"; }
     }
   }
 
@@ -543,24 +547,24 @@
 
     container.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" width="100%" height="215" role="img" aria-label="Spark executed batch throughput, compute time, and RocksDB state">
-        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#253456" />
-        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#253456" />
+        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#cbd5e1" stroke-width="1.2" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#cbd5e1" stroke-width="1.2" />
         ${drops.map((d) => {
           const bh = Math.max(4, Math.min(28, (Math.max(d.total, d.evicted) / maxDrop) * 26));
-          const col = d.total > 0 ? "#f43f5e" : "#14b8a6";
-          return `<rect x="${(d.x - 3).toFixed(1)}" y="${(padT + plotH - bh).toFixed(1)}" width="6" height="${bh.toFixed(1)}" rx="1" fill="${col}" opacity="0.78"><title>Dropped: ${fmtNum(d.dup)} dup, ${fmtNum(d.late)} late | RocksDB evicted: ${fmtNum(d.evicted)}</title></rect>`;
+          const col = d.total > 0 ? "#dc2626" : "#0d9488";
+          return `<rect x="${(d.x - 3).toFixed(1)}" y="${(padT + plotH - bh).toFixed(1)}" width="6" height="${bh.toFixed(1)}" rx="1" fill="${col}" opacity="0.82"><title>Dropped: ${fmtNum(d.dup)} dup, ${fmtNum(d.late)} late | RocksDB evicted: ${fmtNum(d.evicted)}</title></rect>`;
         }).join("")}
-        ${rPts.length > 1 ? `<polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${lineStr(rPts)}" />` : ""}
-        ${tPts.length > 1 ? `<polyline fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3" points="${lineStr(tPts)}" />` : ""}
-        ${hasState && sPts.length > 1 ? `<polyline fill="none" stroke="#14b8a6" stroke-width="1.8" stroke-dasharray="2 2" points="${lineStr(sPts)}" />` : ""}
-        ${rPts.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.2" fill="#38bdf8"><title>Processed: ${fmtNum(p.val, 1)} ev/s</title></circle>`).join("")}
-        ${tPts.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.8" fill="#f59e0b"><title>Trigger compute: ${fmtNum(p.val)} ms</title></circle>`).join("")}
-        <text x="${padL}" y="14" fill="#38bdf8" font-size="10">Peak Rate: ${fmtNum(maxRate, 0)} ev/s</text>
-        ${hasState ? `<text x="${w / 2}" y="14" fill="#14b8a6" font-size="10" text-anchor="middle">RocksDB Peak: ${fmtNum(maxState)} keys</text>` : ""}
-        <text x="${w - padR}" y="14" fill="#f59e0b" font-size="10" text-anchor="end">Peak Compute: ${fmtNum(maxTrig)} ms</text>
-        <text x="${padL - 5}" y="${padT + 4}" fill="#93a4c3" font-size="9" text-anchor="end">${fmtNum(maxRate, 0)}</text>
-        <text x="${w - padR + 5}" y="${padT + 4}" fill="#f59e0b" font-size="9">${esc(trigLabel)}</text>
-        <text x="${padL}" y="${h - 8}" fill="#93a4c3" font-size="10">${pts.length} executed batch(es) (Batch #${pts[0].batch_id} → #${pts[pts.length - 1].batch_id})</text>
+        ${rPts.length > 1 ? `<polyline fill="none" stroke="#0284c7" stroke-width="2.6" points="${lineStr(rPts)}" />` : ""}
+        ${tPts.length > 1 ? `<polyline fill="none" stroke="#d97706" stroke-width="2.2" stroke-dasharray="4 3" points="${lineStr(tPts)}" />` : ""}
+        ${hasState && sPts.length > 1 ? `<polyline fill="none" stroke="#0d9488" stroke-width="2" stroke-dasharray="2 2" points="${lineStr(sPts)}" />` : ""}
+        ${rPts.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3.4" fill="#0284c7"><title>Processed: ${fmtNum(p.val, 1)} ev/s</title></circle>`).join("")}
+        ${tPts.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="3" fill="#d97706"><title>Trigger compute: ${fmtNum(p.val)} ms</title></circle>`).join("")}
+        <text x="${padL}" y="15" fill="#0369a1" font-size="11" font-weight="700">Peak Rate: ${fmtNum(maxRate, 0)} ev/s</text>
+        ${hasState ? `<text x="${w / 2}" y="15" fill="#0f766e" font-size="11" font-weight="700" text-anchor="middle">RocksDB Peak: ${fmtNum(maxState)} keys</text>` : ""}
+        <text x="${w - padR}" y="15" fill="#b45309" font-size="11" font-weight="700" text-anchor="end">Peak Compute: ${fmtNum(maxTrig)} ms</text>
+        <text x="${padL - 5}" y="${padT + 4}" fill="#475569" font-size="10" text-anchor="end">${fmtNum(maxRate, 0)}</text>
+        <text x="${w - padR + 5}" y="${padT + 4}" fill="#b45309" font-size="10">${esc(trigLabel)}</text>
+        <text x="${padL}" y="${h - 7}" fill="#475569" font-size="10.5">${pts.length} executed batch(es) (Batch #${pts[0].batch_id} → #${pts[pts.length - 1].batch_id})</text>
       </svg>`;
   }
 
@@ -621,6 +625,9 @@
   }
 
   async function triggerCheckpointRecovery() {
+    const btn = $("btn-checkpoint-recovery");
+    if (btn?.disabled) return;
+    if (btn) { btn.disabled = true; btn.textContent = "Starting recovery…"; }
     try {
       const data = await apiRequest("/api/v1/cluster/checkpoint-recovery", { method: "POST" });
       renderCheckpointRecovery(data);
@@ -628,6 +635,7 @@
       refreshClusterStatus();
     } catch (err) {
       if ($("recovery-box")) $("recovery-box").innerHTML = `<span class="muted">Checkpoint recovery blocked/failed: ${esc(err.message)}</span>`;
+      if (btn) { btn.disabled = false; btn.textContent = "Test checkpoint recovery"; }
       refreshClusterStatus();
     }
   }
@@ -689,6 +697,9 @@
   }
 
   async function triggerStressWave() {
+    const btn = $("btn-stress-wave");
+    if (btn?.disabled) return;
+    if (btn) { btn.disabled = true; btn.textContent = "Starting stress wave…"; }
     const log = $("stream-dispatch-log");
     try {
       const data = await apiRequest("/api/v1/stream/stress", { method: "POST" });
@@ -698,6 +709,7 @@
       refreshStressWave();
     } catch (err) {
       if (log) log.textContent = `Stress wave unavailable: ${err.message}`;
+      if (btn) { btn.disabled = false; btn.textContent = "Stress wave"; }
     }
   }
 
@@ -858,6 +870,10 @@
   }
 
   async function dispatchStreamScenario(scenario, count = 600) {
+    if (state.scenarioDispatching) return;
+    state.scenarioDispatching = true;
+    const triggers = [...document.querySelectorAll(".stream-trigger")];
+    triggers.forEach((b) => { b.disabled = true; });
     const log = $("stream-dispatch-log");
     log.textContent = `Dispatching ${fmtNum(count)} ${scenario} events to Kafka…`;
     try {
@@ -875,9 +891,13 @@
       renderReceipt(data);
       setProofStep(1, 'injected', 'done');
       setProofStep(2, 'accounting…', 'active');
-      [2500, 6000, 10000, 15000].forEach((ms) => setTimeout(() => refreshStreaming(), ms));
+      (state.dispatchTimers || []).forEach(clearTimeout);
+      state.dispatchTimers = [2500, 6000, 10000, 15000].map((ms) => setTimeout(() => refreshStreaming(), ms));
     } catch (err) {
       log.textContent = `Scenario trigger: ${err.message}`;
+    } finally {
+      state.scenarioDispatching = false;
+      triggers.forEach((b) => { b.disabled = false; });
     }
   }
 
@@ -931,34 +951,34 @@
       const angle = (2 * Math.PI * idx) / Math.max(nbrs.length, 1) - Math.PI / 2;
       const nx = cx + r * Math.cos(angle);
       const ny = cy + r * Math.sin(angle);
-      const strokeW = 1.5 + 4.5 * (n.weight / maxW);
-      lines.push(`<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="${strokeW.toFixed(1)}" />`);
+      const strokeW = 1.6 + 4.4 * (n.weight / maxW);
+      lines.push(`<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="#0284c7" stroke-opacity="0.45" stroke-width="${strokeW.toFixed(1)}" />`);
       const mx = cx + r * 0.62 * Math.cos(angle);
       const my = cy + r * 0.62 * Math.sin(angle);
       const wLabel = fmtNum(n.weight);
-      const pillW = Math.max(30, wLabel.length * 6.5 + 10);
-      lines.push(`<rect x="${(mx - pillW / 2).toFixed(1)}" y="${(my - 8).toFixed(1)}" width="${pillW.toFixed(1)}" height="15" rx="4" fill="#0b1224" fill-opacity="0.92" />`);
-      lines.push(`<text x="${mx.toFixed(1)}" y="${(my + 3).toFixed(1)}" fill="#93c5fd" font-size="9.5" text-anchor="middle">${wLabel}</text>`);
+      const pillW = Math.max(34, wLabel.length * 6.8 + 12);
+      lines.push(`<rect x="${(mx - pillW / 2).toFixed(1)}" y="${(my - 8.5).toFixed(1)}" width="${pillW.toFixed(1)}" height="17" rx="4" fill="#f0f9ff" stroke="#bae6fd" stroke-width="1" />`);
+      lines.push(`<text x="${mx.toFixed(1)}" y="${(my + 3.5).toFixed(1)}" fill="#0369a1" font-size="10" font-weight="700" text-anchor="middle">${wLabel}</text>`);
       const shortName = n.product_name.length > 20 ? n.product_name.slice(0, 19) + "…" : n.product_name;
-      const labelY = Math.sin(angle) < -0.25 ? ny - 26 : ny + 32;
+      const labelY = Math.sin(angle) < -0.25 ? ny - 26 : ny + 33;
       nodes.push(`
         <g class="graph-node" data-pid="${n.product_id}" style="cursor:pointer">
-          <circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="20" fill="#16213a" stroke="#14b8a6" stroke-width="2" />
-          <text x="${nx.toFixed(1)}" y="${(ny + 3).toFixed(1)}" fill="#e6edf7" font-size="9" text-anchor="middle">#${n.product_id}</text>
-          <text x="${nx.toFixed(1)}" y="${labelY.toFixed(1)}" fill="#cbd5e1" font-size="10" text-anchor="middle">${esc(shortName)}</text>
+          <circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="20" fill="#ffffff" stroke="#0d9488" stroke-width="2.2" />
+          <text x="${nx.toFixed(1)}" y="${(ny + 3.5).toFixed(1)}" fill="#0f172a" font-size="9.5" font-weight="700" text-anchor="middle">#${n.product_id}</text>
+          <text x="${nx.toFixed(1)}" y="${labelY.toFixed(1)}" fill="#1e293b" font-size="10.5" font-weight="600" text-anchor="middle">${esc(shortName)}</text>
         </g>`);
     });
 
     const centerTitle = data.product_name.length > 22 ? data.product_name.slice(0, 21) + "…" : data.product_name;
-    const centerPillW = Math.min(156, Math.max(48, centerTitle.length * 6.8 + 14));
+    const centerPillW = Math.min(168, Math.max(54, centerTitle.length * 7.2 + 16));
     wrap.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" width="100%" height="365" role="img" aria-label="Co-purchase graph">
         ${lines.join("")}
         ${nodes.join("")}
-        <circle cx="${cx}" cy="${cy}" r="26" fill="#0284c7" stroke="#f8fafc" stroke-width="2" />
-        <text x="${cx}" y="${cy + 3}" fill="#ffffff" font-size="10" font-weight="bold" text-anchor="middle">#${data.product_id}</text>
-        <rect x="${(cx - centerPillW / 2).toFixed(1)}" y="${cy + 28}" width="${centerPillW.toFixed(1)}" height="16" rx="4" fill="#0b1224" fill-opacity="0.94" />
-        <text x="${cx}" y="${cy + 40}" fill="#38bdf8" font-size="11" font-weight="bold" text-anchor="middle">${esc(centerTitle)}</text>
+        <circle cx="${cx}" cy="${cy}" r="26" fill="#0284c7" stroke="#0f172a" stroke-width="2" />
+        <text x="${cx}" y="${cy + 3.5}" fill="#ffffff" font-size="10.5" font-weight="700" text-anchor="middle">#${data.product_id}</text>
+        <rect x="${(cx - centerPillW / 2).toFixed(1)}" y="${cy + 28}" width="${centerPillW.toFixed(1)}" height="18" rx="4" fill="#e0f2fe" stroke="#7dd3fc" stroke-width="1" />
+        <text x="${cx}" y="${cy + 41}" fill="#0369a1" font-size="11.5" font-weight="700" text-anchor="middle">${esc(centerTitle)}</text>
       </svg>`;
     wrap.querySelectorAll(".graph-node").forEach((node) => {
       node.addEventListener("click", () => loadGraphNeighbors(Number(node.dataset.pid)));
@@ -1092,10 +1112,10 @@
         const baseRank = baselineRanks[item.product_id];
         const delta = mode === "hybrid" && baseRank != null ? baseRank - item.rank : 0;
         const deltaBadge = mode === "hybrid" && !item.from_model && item.from_trend
-          ? `<span class="tag-pill tag-new">TREND-ONLY CANDIDATE</span>`
+          ? `<span class="tag-pill tag-new">NEW FROM STREAM</span>`
           : (delta > 0
-            ? `<span class="tag-pill tag-climb">&#x25B2; +${delta} vs Batch</span>`
-            : (delta < 0 ? `<span class="tag-pill tag-drop">&#x25BC; ${delta} vs Batch</span>` : ""));
+            ? `<span class="tag-pill tag-climb">&#x25B2; +${delta}</span>`
+            : (delta < 0 ? `<span class="tag-pill tag-drop">&#x25BC; ${delta}</span>` : ""));
 
         const cAlpha = aW * Number(item.normalized_model_score || 0);
         const cBeta = bW * Number(item.pagerank_norm || 0);
@@ -1117,7 +1137,7 @@
             <span class="rec-badges">
               ${deltaBadge}
               ${item.from_model ? `<span class="tag-pill">BATCH</span>` : ""}
-              ${item.from_trend ? `<span class="tag-pill tag-spike">TREND</span>` : ""}
+              ${item.from_trend ? `<span class="tag-pill tag-spike">LIVE TREND</span>` : ""}
             </span>
           </div>
           <div class="score-stack" title="α Model ${cAlpha.toFixed(3)} | β Graph ${cBeta.toFixed(3)} | γ Trend ${cGamma.toFixed(3)}">

@@ -91,12 +91,11 @@
           <h3 class="subhead" id="spark-stages-heading">Distributed Spark Job Execution Telemetry</h3>
           <div id="spark-stages-wrap" class="table-wrap"></div>
           <hr class="sep" />
-          <h3 class="subhead" id="integrity-contracts-heading">Data Integrity &amp; Iceberg Snapshots</h3>
-          <div id="integrity-contracts-wrap" class="proof-box"></div>
-          <hr class="sep" />
-          <details class="evidence-details"><summary>Supporting workload check · ranking quality</summary>
-          <h3 class="subhead" id="eval-als-heading">Workload Correctness: Offline Ranking Evaluation (@K)</h3>
-          <div id="eval-als-wrap" class="table-wrap"></div>
+          <details class="evidence-details"><summary>Data integrity, Iceberg snapshots &amp; ranking check</summary>
+            <h3 class="subhead" id="integrity-contracts-heading">Data Integrity &amp; Iceberg Snapshots</h3>
+            <div id="integrity-contracts-wrap" class="proof-box"></div>
+            <h3 class="subhead" id="eval-als-heading">Workload Correctness: Offline Ranking Evaluation (@K)</h3>
+            <div id="eval-als-wrap" class="table-wrap"></div>
           </details>
         </article>
 
@@ -320,21 +319,20 @@
           <div class="panel-head">
             <h2>3 · Inspect the served ranking</h2>
             <div class="legend-inline">
-              <span class="tag-pill">MODEL / GRAPH</span>
-              <span class="tag-pill tag-spike">TREND SOURCE</span>
-              <span class="tag-pill tag-climb">&#x25B2; VS BATCH RANK</span>
-              <span class="tag-pill tag-new">&#x2605; TREND-ONLY CANDIDATE</span>
+              <span class="tag-pill">BATCH</span>
+              <span class="tag-pill tag-spike">LIVE TREND</span>
+              <span class="tag-pill tag-climb">&#x25B2; +N RANK</span>
             </div>
           </div>
-          <p class="muted small-note">Bars show the model, graph and trend contributions to each score. Select a row to explore its stored graph neighborhood.</p>
+          <p class="muted small-note">Each bar shows score share: <strong>blue</strong> = offline model (α), <strong>purple</strong> = co-purchase graph (β), <strong>teal</strong> = live Kafka trend (γ). Click any row to inspect its graph neighborhood.</p>
           <div id="hybrid-recs-list" class="rec-list"></div>
         </article>
 
         <article class="panel">
           <div class="panel-head">
             <div>
-              <h2>Supporting context · product relationships</h2>
-              <p id="graph-focus-title" class="muted">Select a product. This neighborhood was computed by the batch graph job.</p>
+              <h2>Co-purchase graph · why β Graph scored this item</h2>
+              <p id="graph-focus-title" class="muted">Click any product row or node to inspect its precomputed Spark GraphFrames neighborhood (&lt;5 ms MongoDB read).</p>
             </div>
             <div class="controls-inline">
               <span id="graph-metrics-pill" class="badge-tag">PageRank: —</span>

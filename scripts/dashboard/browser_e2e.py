@@ -63,7 +63,7 @@ def run() -> dict[str, Any]:
         expect(page.locator("#btn-stress-wave")).to_be_visible(timeout=10_000)
         expect(page.locator("#btn-checkpoint-recovery")).to_be_visible(timeout=10_000)
         expect(page.locator("#recovery-box")).to_be_visible(timeout=10_000)
-        expect(page.get_by_role("heading", name="Workers and running applications")).to_be_visible()
+        expect(page.locator("#dlq-inspector-box")).to_be_visible(timeout=10_000)
 
         page.get_by_role("tab", name="C · Serving freshness").click()
         expect(page.get_by_role("heading", name="1 · Load a serving baseline")).to_be_visible()
