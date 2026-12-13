@@ -310,6 +310,8 @@ def start_live_demo(*, rebuild: bool = False) -> None:
     port = 18000
 
     _ensure_full_dataset_prepared(scatter_weeks)
+    for subdir in ("namenode", "datanode", "mongodb"):
+        (ROOT / ".docker-state" / subdir).mkdir(parents=True, exist_ok=True)
     stop_live_demo(down_compose=False)
     try:
         run(["docker", "compose", "build", "spark-master"])

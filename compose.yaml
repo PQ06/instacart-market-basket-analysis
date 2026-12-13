@@ -57,7 +57,7 @@ services:
       timeout: 5s
       retries: 30
     volumes:
-      - namenode_data:/hadoop/dfs/name
+      - ./.docker-state/namenode:/hadoop/dfs/name
 
   datanode:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
@@ -76,7 +76,7 @@ services:
       timeout: 5s
       retries: 30
     volumes:
-      - datanode_data:/hadoop/dfs/data
+      - ./.docker-state/datanode:/hadoop/dfs/data
 
   spark-master:
     build:
@@ -153,7 +153,7 @@ services:
     image: mongo:7.0.16
     command: ["mongod", "--wiredTigerCacheSizeGB", "1.5"]
     volumes:
-      - mongodb_data:/data/db
+      - ./.docker-state/mongodb:/data/db
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 10s
@@ -221,7 +221,4 @@ services:
         condition: service_healthy
 
 volumes:
-  namenode_data:
-  datanode_data:
-  mongodb_data:
   stream_checkpoint_data:
