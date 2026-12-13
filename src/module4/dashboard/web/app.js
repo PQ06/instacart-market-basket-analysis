@@ -452,10 +452,11 @@
 
     $("bench-pd-badge").innerHTML = statusBadge(pd, false);
     $("bench-pd-fill").style.width = `${pdPct.toFixed(1)}%`;
-    $("bench-pd-stage").textContent = pd.summary || pd.logs?.[pd.logs.length - 1] || "Waiting";
+    $("bench-pd-stage").textContent = [pd.summary || pd.logs?.[pd.logs.length - 1] || "Waiting", pd.last_stage ? `Stage: ${pd.last_stage}` : ""].filter(Boolean).join(" · ");
     $("bench-sp-badge").innerHTML = statusBadge(sp, true);
     $("bench-sp-fill").style.width = `${spPct.toFixed(1)}%`;
-    $("bench-sp-stage").textContent = sp.summary || sp.logs?.[sp.logs.length - 1] || "Waiting";
+    const spGroups = sp.result?.groups != null ? `${fmtNum(sp.result.groups)} groups` : "";
+    $("bench-sp-stage").textContent = [sp.summary || sp.logs?.[sp.logs.length - 1] || "Waiting", sp.last_stage ? `Plan: ${sp.last_stage}` : "", spGroups].filter(Boolean).join(" · ");
     $("bench-result-check").textContent = data.results_reconciled === true
       ? "All 6 aggregate checks match across both engines."
       : data.results_reconciled === false
@@ -705,7 +706,6 @@
       const data = await apiRequest("/api/v1/stream/stress", { method: "POST" });
       renderStressWave(data);
       if (log) log.textContent = `Stress wave started: ${fmtNum(data.target_events)} base events plus duplicates. Observe actual emission rate, backlog and state removals below.`;
-      setProofStep(1, "stress emitting", "active");
       refreshStressWave();
     } catch (err) {
       if (log) log.textContent = `Stress wave unavailable: ${err.message}`;
@@ -726,11 +726,6 @@
       const pol = snap.policy || {};
       const tot = snap.session_totals || {};
       renderReconciliation(snap);
-      if (Number(tot.input_rows ?? 0) > 0) {
-        if (!state.lastDispatchedSub) setProofStep(1, 'warm-up active', 'done');
-        setProofStep(2, 'batch observed', 'done');
-        setProofStep(3, 'waiting for window…', 'active');
-      }
       const inputRate = Number(snap.input_rows_per_second || 0);
       const procRate = Number(snap.processed_rows_per_second || 0);
       const recent = snap.recent_batches || [];
@@ -788,7 +783,6 @@
 
       const trends = await apiGet(`/api/v1/trends?source_namespace=${encodeURIComponent(ns)}&as_of_event_time=${encodeURIComponent(nowIso)}`);
       if (trends.available && trends.items?.length) {
-        setProofStep(3, 'window visible', 'done');
         const hashShort = trends.content_sha256 ? ` | SHA ${trends.content_sha256.slice(0, 8)}` : "";
         $("trend-window-pill").textContent = `Window end ${new Date(trends.window_end).toLocaleTimeString()}${hashShort}`;
         renderBars($("trend-bars"), trends.items.slice(0, 12).map((item) => ({
@@ -820,19 +814,13 @@
     }
   }
 
-  function setProofStep(n, text, kind) {
-    const el = $(`proof-step-${n}`);
-    if (!el) return;
-    el.textContent = `${n} | ${text}`;
-    el.className = `pill ${kind === 'done' ? 'pill-ok' : (kind === 'active' ? 'pill-info' : 'pill-muted')}`;
-  }
-
   function renderReceipt(data) {
     const box = $('last-trigger-receipt');
     if (!box) return;
     const composition = `${fmtNum(data.beyond_watermark_events || 0)} past-WM | ${fmtNum(data.within_watermark_events || 0)} late-OK | ${fmtNum(data.duplicate_events || 0)} duplicate | ${fmtNum(data.poison_events || 0)} poison`;
     box.innerHTML = `<div><strong>Injection #${fmtNum(state.injectionCount || 1)}</strong> — ${esc(data.scenario)} | <strong>${fmtNum(data.events_sent)} events</strong> dispatched at ${esc(new Date(data.dispatched_at).toLocaleTimeString())}</div>
       <div class="small-note muted">Expected composition: ${esc(composition)} → topic <code>${esc(data.topic)}</code>. Watch the reconciliation box below for the accounting.</div>`;
+    box.classList.remove("hidden");
     box.classList.remove('muted');
   }
 
@@ -889,8 +877,6 @@
       state.lastDispatchedSub = `${data.beyond_watermark_events} past-WM | ${data.within_watermark_events} late-OK | ${data.duplicate_events} dups${poisonNote}`;
       log.textContent = `Dispatched ${fmtNum(data.events_sent)} events (${data.beyond_watermark_events} past-watermark, ${data.within_watermark_events} in-watermark, ${data.duplicate_events} duplicates${poisonNote}) to ${data.topic} at ${new Date(data.dispatched_at).toLocaleTimeString()}.`;
       renderReceipt(data);
-      setProofStep(1, 'injected', 'done');
-      setProofStep(2, 'accounting…', 'active');
       (state.dispatchTimers || []).forEach(clearTimeout);
       state.dispatchTimers = [2500, 6000, 10000, 15000].map((ms) => setTimeout(() => refreshStreaming(), ms));
     } catch (err) {
@@ -906,18 +892,12 @@
   function renderGraphScaleBanner() {
     const m4g = state.benchmarks?.artifacts?.live_module4_graph_validation;
     const pStage = state.benchmarks?.artifacts?.live_module4_spark_metrics?.["module4.graph.final_metrics"];
-    const trials = state.benchmarks?.artifacts?.live_module4_graph_trials?.trials || [];
-    const parts = [];
     if (m4g) {
-      parts.push(`<strong>${esc(m4g.run_dir)} GraphFrames (${fmtNum(m4g.vertex_count)} Full-Catalog Nodes):</strong> ${(m4g.pair_expansion_count / 1e6).toFixed(2)}M pair expansions → ${fmtNum(m4g.raw_edge_count_at_weight_1)} raw → <strong>${fmtNum(m4g.edge_count)}</strong> undirected / ${fmtNum(m4g.directed_edge_count)} directed edges (degree checksum ${fmtNum(m4g.weighted_degree_sum)})`);
+      const tasks = pStage ? ` · ${fmtNum(pStage.tasks)} Spark tasks (${pStage.failed_task_attempts || 0} fails)` : "";
+      $("graph-scale-banner").innerHTML = `<strong>GraphFrames full catalog:</strong> ${fmtNum(m4g.vertex_count)} nodes · <strong>${fmtNum(m4g.edge_count)}</strong> co-purchase edges (${(m4g.pair_expansion_count / 1e6).toFixed(1)}M pairs${tasks})`;
+    } else {
+      $("graph-scale-banner").textContent = "Precomputed Spark GraphFrames neighborhood served from MongoDB.";
     }
-    if (pStage) {
-      parts.push(`<strong>PageRank Spark Compute:</strong> ${fmtBytes(pStage.input_bytes)} read / ${fmtBytes(pStage.shuffle_read_bytes)} shuffle | ${fmtNum(pStage.tasks)} tasks | ${pStage.failed_task_attempts || 0} fails`);
-    }
-    if (trials.length) {
-      parts.push(`Threshold sensitivity: ${trials.map((t) => `w≥${t.min_edge_weight}: ${fmtNum(t.edge_count)} edges${t.runtime_ms != null ? ` (${(t.runtime_ms / 1000).toFixed(1)}s)` : ""}`).join(" | ")}`);
-    }
-    $("graph-scale-banner").innerHTML = parts.join("<br/>") || "Batch graph scale receipt unavailable. The selected neighborhood is read from MongoDB.";
   }
 
   async function loadGraphNeighbors(productId, fallbackName = null) {
@@ -1026,7 +1006,7 @@
         if (newer && target?.from_trend) {
           const sameModel = before.model_version === after.model_version;
           const movement = beforeRank != null ? `Rank #${beforeRank} → #${target.rank}.` : `Target is now #${target.rank}.`;
-          comparison.innerHTML = `<div class="comparison-card"><span class="eyebrow">Before</span>${describe(before)}</div><div class="comparison-card"><span class="eyebrow">After · observed</span>${describe(after)}</div>`;
+          comparison.innerHTML = `<div class="comparison-card"><span class="eyebrow">Before</span>${describe(before)}</div><div class="comparison-card verdict-card ok"><span class="eyebrow">After · observed</span>${describe(after)}</div>`;
           status.textContent = `Newer trend window observed; target contributes a trend score. ${movement} Batch model ${sameModel ? "unchanged" : "changed"}. This comparison does not establish causality or a guaranteed rank lift.`;
           return;
         }

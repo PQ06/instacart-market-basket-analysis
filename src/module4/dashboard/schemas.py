@@ -371,6 +371,7 @@ class BenchmarkEngineStatus(StrictResponse):
     driver_rss_mib: FiniteFloat | None = None
     executor_rss_mib: FiniteFloat | None = None
     exit_code: StrictInt | None
+    last_stage: StrictStr | None = None
     summary: StrictStr | None
     logs: list[StrictStr]
     result: dict[str, StrictInt] | None = None

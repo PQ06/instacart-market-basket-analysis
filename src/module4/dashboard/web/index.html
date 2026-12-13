@@ -103,6 +103,20 @@
           <article class="panel">
             <div class="panel-head">
               <div>
+                <h2>Pandas vs. Spark · live capacity test</h2>
+                <p class="muted">Same 32.4M×3.4M join under an equal 2,048 MiB RSS cap (Spark = driver + workers).</p>
+              </div>
+              <div class="controls-inline">
+                <a id="spark-ui-link" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Spark Master UI ↗</a>
+                <button type="button" id="btn-live-bench" class="btn btn-warn btn-sm">Run comparison</button>
+              </div>
+            </div>
+            <div id="pandas-vs-spark-box" class="proof-box">Loading benchmark status…</div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-head">
+              <div>
                 <h2>Live lakehouse metadata</h2>
                 <p class="muted">Current Iceberg snapshots; sync Kafka order lines and compact small files.</p>
               </div>
@@ -112,20 +126,6 @@
               </div>
             </div>
             <div id="lakehouse-status-box" class="proof-box scrollable">Loading Iceberg table snapshots…</div>
-          </article>
-
-          <article class="panel">
-            <div class="panel-head">
-              <div>
-                <h2>Pandas vs. Spark · capacity experiment</h2>
-                <p class="muted">Same 32.4M×3.4M join under a 2,048 MiB RSS cap (Spark = driver + workers).</p>
-              </div>
-              <div class="controls-inline">
-                <a id="spark-ui-link" class="btn btn-secondary btn-sm hidden" href="#" target="_blank" rel="noopener">Spark Master UI ↗</a>
-                <button type="button" id="btn-live-bench" class="btn btn-warn btn-sm">Run comparison</button>
-              </div>
-            </div>
-            <div id="pandas-vs-spark-box" class="proof-box">Loading benchmark status…</div>
           </article>
         </div>
       </div>
@@ -138,12 +138,7 @@
         <div class="panel-head">
           <div>
             <h2>1 · Send a known workload</h2>
-            <p class="muted">Inject a correctness or stress wave; telemetry refreshes every 5s.</p>
-            <div class="proof-steps">
-              <div class="proof-step"><span id="proof-step-1" class="pill pill-muted">1 · Inject — waiting</span><small>Known wave &rarr; Kafka</small></div>
-              <div class="proof-step"><span id="proof-step-2" class="pill pill-muted">2 · Account — waiting</span><small>Verdict &amp; RocksDB state</small></div>
-              <div class="proof-step"><span id="proof-step-3" class="pill pill-muted">3 · Verify output — waiting</span><small>Finalized trending window</small></div>
-            </div>
+            <p class="muted">Inject a correctness or overload wave into Kafka; Spark Streaming telemetry refreshes every 5s.</p>
           </div>
           <div class="controls-inline">
             <label class="toggle-label">
@@ -157,7 +152,7 @@
             <select id="stream-namespace"></select>
           </label>
           <button type="button" class="btn btn-warn stream-trigger" data-scenario="out_of_order_late" data-count="600">
-            Data quality · 600 base records
+            Data quality · 600 records
           </button>
           <button type="button" class="btn btn-warn stream-trigger" data-scenario="cancellation_undo" data-count="400">
             Purchase &amp; cancel · 400 records
@@ -166,8 +161,8 @@
             Stress wave
           </button>
         </div>
-        <div id="stream-dispatch-log" class="dispatch-log muted">Ready to inspect live Spark Structured Streaming, backpressure, and checkpoint recovery.</div>
-        <div id="last-trigger-receipt" class="proof-box receipt-box muted">No workload sent in this session. Dispatch, batch processing and finalized output are separate observations.</div>
+        <div id="stream-dispatch-log" class="dispatch-log muted">Ready: inject dirty/late/cancel traffic or launch the 12,000-event overload wave.</div>
+        <div id="last-trigger-receipt" class="proof-box receipt-box hidden"></div>
         <div id="stress-wave-box" class="proof-box hidden" style="margin-top:0.5rem;"></div>
       </article>
 
@@ -308,9 +303,9 @@
             <select id="rush-product-select" style="min-width:15rem;"></select>
           </label>
           <button type="button" disabled id="btn-target-rush" class="btn btn-primary btn-sm">Send targeted events</button>
-          <span id="rush-countdown-bar" role="status" class="small-note muted" style="margin:0;">Triggers +1,000 events and compares before/after ranks once the window finalizes.</span>
+          <span id="rush-countdown-bar" role="status" class="small-note muted" style="margin:0;">Sends +1,000 Kafka events and compares before/after ranks once the next window finalizes.</span>
         </div>
-        <div id="freshness-comparison" class="freshness-comparison" aria-live="polite"><p class="muted">Before / after evidence appears when you send a targeted burst.</p></div>
+        <div id="freshness-comparison" class="freshness-comparison" aria-live="polite"></div>
         <div id="serving-speed-strip" class="speed-strip proof-box">Measuring the API's source reads and final ranking…</div>
       </article>
 

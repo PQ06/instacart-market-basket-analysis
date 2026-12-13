@@ -54,10 +54,13 @@ import json, sys, time
 import pandas as pd
 prior_path, orders_path = sys.argv[1:]
 t0 = time.monotonic()
+print("STAGE load_parquet", flush=True)
 print("Loading prior facts and order keys into Pandas", flush=True)
 prior = pd.read_parquet(prior_path, columns=["order_id", "product_id", "reordered"])
 orders = pd.read_parquet(orders_path, columns=["order_id", "user_id"])
+print("STAGE hash_merge", flush=True)
 merged = prior.merge(orders, on="order_id")
+print("STAGE groupby_agg", flush=True)
 up = merged.groupby(["user_id", "product_id"], as_index=False).agg(
     purchase_count=("order_id", "count"), reorder_sum=("reordered", "sum"))
 up["user_id"] = up.user_id.astype("int64")
@@ -98,6 +101,9 @@ try:
     orders = spark.read.parquet(orders_path).select("order_id", "user_id")
     up = prior.join(orders, "order_id").groupBy("user_id", "product_id").agg(
         F.count("*").alias("purchase_count"), F.sum(F.col("reordered").cast("long")).alias("reorder_sum"))
+    plan_txt = up._jdf.queryExecution().sparkPlan().toString()
+    join_op = next((op for op in ("SortMergeJoin", "ShuffledHashJoin", "BroadcastHashJoin") if op in plan_txt), "DistributedJoin")
+    print(f"STAGE {join_op} ({cfg['shuffle_partitions']} shuffle partitions)", flush=True)
     # Consume every aggregate: counting groups alone lets Catalyst prune sums.
     row = up.agg(F.count("*").alias("groups"), F.sum("purchase_count").alias("purchases"),
         F.sum("reorder_sum").alias("reorders"),
@@ -172,6 +178,7 @@ class _EngineState:
     driver_rss_mib: float | None = None
     executor_rss_mib: float | None = None
     exit_code: int | None = None
+    last_stage: str | None = None
     summary: str | None = None
     result: dict[str, int] | None = None
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=40))
@@ -274,7 +281,9 @@ class EngineBenchmarkRunner:
             line = line.rstrip()
             with self._lock:
                 engine.logs.append(line)
-                if line.startswith("TIMING "):
+                if line.startswith("STAGE "):
+                    engine.last_stage = line[6:].strip() or None
+                elif line.startswith("TIMING "):
                     try:
                         timing = json.loads(line[7:])
                         if isinstance(timing, dict):
