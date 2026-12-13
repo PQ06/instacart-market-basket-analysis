@@ -303,7 +303,7 @@ with $(\alpha, \beta, \gamma) = (0.5, 0.2, 0.3)$ for warm users and $(0, 0, 1)$ 
 
 **Indexed serving verification (`IXSCAN`):** Serving low-latency lookups over 4.12 million MongoDB documents depends on compound B-tree indexes keyed by `(user_id, generation_id)`. Live `explain()` probes in the Control Room verify that every serving query executes as an indexed `IXSCAN` (zero `COLLSCAN` collection scans), backed by a 30-request, 4-worker concurrent serving probe that distinguishes API query time from end-to-end streaming publication delay.
 
-\clearpage
+\FloatBarrier
 # Unified Evaluation, Live Verification, and Operational Boundaries
 
 ## Offline Recommendation Quality and Weight Sensitivity
@@ -432,7 +432,6 @@ Global PageRank & Graph & 0.017 & Stationary GraphFrames PageRank over the co-pu
 \end{figure}
 
 \FloatBarrier
-\clearpage
 # Single-Source-of-Truth Parameters and Container Budget
 
 All pipeline, model, streaming, and resource controls live in a single canonical YAML configuration (`config/pipeline.yaml`) paired with explicit container caps (`compose.yaml`), summarized in Table \ref{tab:params}.
@@ -458,7 +457,6 @@ Daemon caps (\texttt{compose.yaml}) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1 GiB M
 \end{table}
 
 \FloatBarrier
-\clearpage
 # Historical Plain-Parquet Baseline (Pre-Iceberg Context)
 
 Before migrating to Apache Iceberg 1.12.0, an earlier isolated validation (`Oct 2026`, 2 cores, $1\times 1$ GiB executor, 32 shuffle partitions, `scatter_weeks=13`, 456 daily directories, 177,739 rows in a 7-day slice) measured plain Parquet on HDFS. Because hardware, partition scatter, and slice row counts differ from the live Iceberg cluster, those timings are **not** directly comparable in wall-clock seconds, but they illustrate two qualitative behaviors that motivated our lakehouse upgrade:
