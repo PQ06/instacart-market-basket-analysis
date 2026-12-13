@@ -134,7 +134,7 @@ def charts() -> None:
     fig, ax = plt.subplots(figsize=(10, 3.85))
     ax.bar([v - 0.19 for v in gx], row_share, width=0.36, color=NAVY, label="Item-row share")
     ax.bar([v + 0.19 for v in gx], pair_share, width=0.36, color=pair_colors, label="Pair-occurrence share (orange: >20 items)")
-    ax.annotate("Baskets >20 items:\n9.4% orders -> 47.7% pairs", xy=(3.19, pair_share[-2]), xytext=(2.55, 49.0),
+    ax.annotate("Baskets >20 items:\n9.4% orders \u2192 47.7% pairs", xy=(3.19, pair_share[-2]), xytext=(2.55, 49.0),
                 arrowprops={"arrowstyle": "->", "color": ORANGE, "lw": 1.6}, color=ORANGE, fontsize=12.5, fontweight="bold")
     ax.set(xticks=gx, xticklabels=[g["basket_size"] for g in groups],
            xlabel="Distinct products in a prior basket", ylabel="Share of total (%)", ylim=(0, 59))

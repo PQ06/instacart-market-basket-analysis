@@ -7,7 +7,7 @@
 \draw[flow,draw=orange] (f2.east)--(f3.west);
 
 \node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.9,1.5) {Engineered Control (Zero OOMs Across All 7 Iceberg Tables \& Iterative Stages)};
-\node[live,text width=3.6cm,minimum height=0.95cm] (g1) at (0,0.6) {Repartition + sort by day\\(\texttt{fanout-enabled=false})};
+\node[live,text width=3.6cm,minimum height=0.95cm] (g1) at (0,0.6) {Repartition + sort by day\\(clustered writer)};
 \node[live,text width=3.9cm,minimum height=0.95cm] (g2) at (4.85,0.6) {1 open writer / task\\+ HDFS Parquet lineage cut};
 \node[live,text width=3.6cm,minimum height=0.95cm] (g3) at (9.7,0.6) {7 tables in $\sim$3\,min;\\JVM RDDs freed on exit};
 \draw[flow] (g1.east)--(g2.west);

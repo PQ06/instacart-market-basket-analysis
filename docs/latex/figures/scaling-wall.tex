@@ -16,8 +16,8 @@
 \node[live,text width=4.7cm,minimum height=0.92cm] (c3) at (10.15,0.85) {Kafka 3,000/5s cap, dual RocksDB\\\& Iceberg \texttt{MERGE} tombstones};
 
 \node[box,text width=3.4cm,minimum height=0.92cm] (w4) at (0,-0.35) {4.12M recs + live trends};
-\node[state,text width=4.2cm,minimum height=0.92cm] (h4) at (4.75,-0.35) {Driver \texttt{.collect()} blowup\\\& torn cross-store reads};
-\node[live,text width=4.7cm,minimum height=0.92cm] (c4) at (10.15,-0.35) {Staged bulk sink (no \texttt{.collect()})\\\& atomic MongoDB swap};
+\node[state,text width=4.2cm,minimum height=0.92cm] (h4) at (4.75,-0.35) {Driver collect blowup\\\& torn cross-store reads};
+\node[live,text width=4.7cm,minimum height=0.92cm] (c4) at (10.15,-0.35) {Staged bulk sink (streaming)\\\& atomic MongoDB rename};
 
 \foreach \i in {1,2,3,4}{
   \draw[flow,draw=orange!80] (w\i.east) -- (h\i.west);

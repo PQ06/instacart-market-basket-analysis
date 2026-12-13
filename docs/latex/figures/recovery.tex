@@ -5,7 +5,7 @@
 
 \node[box,text width=2.8cm,minimum height=0.8cm] (c1) at (0,3.0) {Spark Query\\Checkpoint};
 \node[live,text width=4.0cm,minimum height=0.8cm] (c2) at (4.4,3.0) {Committed Kafka offsets\\+ RocksDB state};
-\node[live,text width=4.0cm,minimum height=0.8cm] (c3) at (9.35,3.0) {Preserves \texttt{query\_id}\\(520 unique / 20 dedup)};
+\node[live,text width=4.0cm,minimum height=0.8cm] (c3) at (9.35,3.0) {Preserves query identity\\(520 unique / 20 dedup)};
 
 \node[box,text width=2.8cm,minimum height=0.8cm] (d1) at (0,2.0) {Kafka DLQ\\Quarantine};
 \node[box,text width=4.0cm,minimum height=0.8cm] (d2) at (4.4,2.0) {Driver offset-range\\poison payload re-read};
