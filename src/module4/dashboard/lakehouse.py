@@ -33,17 +33,34 @@ def _webhdfs_read_text(webhdfs_url: str, hdfs_path: str, timeout: float = 3.0) -
     base = webhdfs_url.rstrip("/")
     rel = "/" + hdfs_path.lstrip("/")
     url = f"{base}/webhdfs/v1{rel}?op=OPEN"
-    try:
-        with urlopen(url, timeout=timeout) as resp:
-            return resp.read(2 * 1024 * 1024).decode("utf-8")
-    except (HTTPError, URLError, OSError, ValueError):
-        return None
+    for attempt in range(2):
+        try:
+            with urlopen(url, timeout=timeout) as resp:
+                return resp.read(2 * 1024 * 1024).decode("utf-8")
+        except (HTTPError, URLError, OSError, ValueError):
+            if attempt == 0:
+                time.sleep(0.2)
+    return None
+
+
+_CURATED_TABLE_PROPS = frozenset({
+    "instacart.kafka.next_offsets",
+    "instacart.live_semantics",
+    "format-version",
+    "write.format.default",
+})
 
 
 def _parse_iceberg_metadata_json(raw_json: str, table_fqn: str) -> dict[str, Any]:
     doc = json.loads(raw_json)
     raw_snaps = doc.get("snapshots") or []
     current_id = doc.get("current-snapshot-id")
+    raw_props = doc.get("properties") or {}
+    curated_props = {
+        str(k): str(v)
+        for k, v in raw_props.items()
+        if str(k) in _CURATED_TABLE_PROPS
+    }
     snaps_sorted = sorted(
         raw_snaps,
         key=lambda s: int(s.get("timestamp-ms") or 0),
@@ -59,6 +76,13 @@ def _parse_iceberg_metadata_json(raw_json: str, table_fqn: str) -> dict[str, Any
                 "parent_id": int(snap["parent-snapshot-id"]) if snap.get("parent-snapshot-id") is not None else None,
                 "operation": str(summary.get("operation") or "append"),
                 "committed_at_utc": datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc).isoformat(),
+                "added_records": int(summary.get("added-records") or 0),
+                "deleted_records": int(summary.get("deleted-records") or 0),
+                "added_files": int(summary.get("added-data-files") or 0),
+                "deleted_files": int(summary.get("deleted-data-files") or 0),
+                "total_records": int(summary.get("total-records") or 0),
+                "total_data_files": int(summary.get("total-data-files") or 0),
+                "total_size_bytes": int(summary.get("total-files-size") or 0),
                 "summary": summary,
             }
         )
@@ -72,6 +96,8 @@ def _parse_iceberg_metadata_json(raw_json: str, table_fqn: str) -> dict[str, Any
         "current_snapshot_id": int(current_id) if current_id is not None and int(current_id) >= 0 else None,
         "total_records": int(active_summary.get("total-records") or 0),
         "total_data_files": int(active_summary.get("total-data-files") or 0),
+        "total_size_bytes": int(active_summary.get("total-files-size") or 0),
+        "properties": curated_props,
         "snapshots": formatted_snaps,
     }
 
@@ -107,6 +133,8 @@ def read_lakehouse_tables_status(
                     "current_snapshot_id": None,
                     "total_records": 0,
                     "total_data_files": 0,
+                    "total_size_bytes": 0,
+                    "properties": {},
                     "snapshots": [],
                 }
             )

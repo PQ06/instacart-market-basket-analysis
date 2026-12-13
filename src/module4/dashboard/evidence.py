@@ -833,6 +833,12 @@ def read_control_room_benchmarks(root: str | Path) -> dict[str, Any]:
                     )
             m4_summary = _safe_load(latest / "summary.json")
             if isinstance(m4_summary, dict):
+                if "live_module4_performance" in artifacts:
+                    artifacts["live_module4_performance"].update(
+                        status=m4_summary.get("status"),
+                        started_at_utc=m4_summary.get("started_at_utc"),
+                        finished_at_utc=m4_summary.get("finished_at_utc"),
+                    )
                 als_section = m4_summary.get("als") or {}
                 if isinstance(als_section.get("split_summary"), dict):
                     artifacts["live_module4_split"] = {"run_dir": latest.name, **als_section["split_summary"]}

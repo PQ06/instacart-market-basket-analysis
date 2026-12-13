@@ -340,7 +340,14 @@ def test_openapi_routes_and_no_wildcard_cors():
         health = client.get("/health")
         index = client.get("/")
     assert index.status_code == 200
-    assert "Instacart Big-Data Demo Console" in index.text
+    assert "Instacart Big-Data Control Room" in index.text
+    assert index.headers["cache-control"] == "no-cache"
+    from pathlib import Path
+    web = Path(__file__).resolve().parents[1] / "src/module4/dashboard/web"
+    version = hashlib.sha256((web / "app.js").read_bytes() + (web / "styles.css").read_bytes()).hexdigest()[:12]
+    assert f"/static/app.js?v={version}" in index.text
+    assert f"/static/styles.css?v={version}" in index.text
+    assert "__ASSET_VERSION__" not in index.text
     assert set(schema["paths"]) == {
         "/health",
         "/api/v1/recommendations/{user_id}",
@@ -356,6 +363,7 @@ def test_openapi_routes_and_no_wildcard_cors():
         "/api/v1/control-room/benchmarks",
         "/api/v1/graph/neighbors/{product_id}",
         "/api/v1/hybrid/serve/{user_id}",
+        "/api/v1/serving/probe",
         "/api/v1/control-plane",
         "/api/v1/cluster/status",
         "/api/v1/cluster/checkpoint-recovery",
@@ -364,15 +372,17 @@ def test_openapi_routes_and_no_wildcard_cors():
         "/api/v1/stream/dlq",
         "/api/v1/lakehouse/tables",
         "/api/v1/lakehouse/maintain",
+        "/api/v1/lakehouse/hdfs-failover",
         "/api/v1/benchmark/engines",
     }
     for path, item in schema["paths"].items():
-        if path == "/api/v1/stream/trigger":
+        if path in {"/api/v1/stream/trigger", "/api/v1/serving/probe"}:
             assert set(item) == {"post"}
         elif path in {
             "/api/v1/benchmark/engines",
             "/api/v1/cluster/checkpoint-recovery",
             "/api/v1/lakehouse/maintain",
+            "/api/v1/lakehouse/hdfs-failover",
             "/api/v1/stream/stress",
         }:
             assert set(item) == {"get", "post"}
@@ -429,7 +439,7 @@ def test_control_room_endpoints_serve_graph_hybrid_and_disabled_kafka_trigger():
 
         trig = client.post("/api/v1/stream/trigger", json={"scenario": "feed_replay", "count": 100})
         assert trig.status_code == 503
-        assert trig.json()["error"]["code"] == "streaming_trigger_disabled"
+        assert trig.json()["error"]["code"] == "stream_trigger_unavailable"
 
         bench_get = client.get("/api/v1/benchmark/engines")
         assert bench_get.status_code == 200
@@ -446,7 +456,7 @@ def test_control_room_endpoints_serve_graph_hybrid_and_disabled_kafka_trigger():
 
         cp = client.get("/api/v1/control-plane")
         assert cp.status_code == 200
-        assert cp.json()["actions"]["stream_trigger"]["class"] == "read_only"
+        assert cp.json()["actions"]["stream_trigger"]["class"] == "stream_mutation"
 
         recovery_get = client.get("/api/v1/cluster/checkpoint-recovery")
         assert recovery_get.status_code == 200
@@ -463,7 +473,7 @@ def test_control_room_endpoints_serve_graph_hybrid_and_disabled_kafka_trigger():
         assert stress_get.json()["available"] is False
         stress_post = client.post("/api/v1/stream/stress")
         assert stress_post.status_code == 503
-        assert stress_post.json()["error"]["code"] == "streaming_trigger_disabled"
+        assert stress_post.json()["error"]["code"] == "stress_wave_unavailable"
 
 
 def test_control_room_benchmarks_normalizes_archived_asset_without_results(tmp_path):
@@ -792,15 +802,18 @@ def test_hybrid_serve_weight_presets_and_invalid_weights_rejection():
         assert bad.json()["error"]["code"] == "invalid_weights"
 
 
-@pytest.mark.parametrize("scenario,count", [("out_of_order_late", 50), ("cancellation_undo", 400)])
+@pytest.mark.parametrize("scenario,count", [("normal", 50), ("out_of_order_late", 50), ("cancellation_undo", 400), ("cancellation_undo", 401)])
 def test_stream_trigger_acknowledges_quality_wave_and_aligned_cancellations(monkeypatch, scenario, count):
     import types
 
     sent_payloads = []
 
     class FakeFuture:
+        def __init__(self, offset):
+            self.offset = offset
+
         def get(self, timeout=None):
-            return None
+            return types.SimpleNamespace(partition=self.offset % 2, offset=self.offset)
 
     class FakeProducer:
         def __init__(self, **kwargs):
@@ -808,7 +821,7 @@ def test_stream_trigger_acknowledges_quality_wave_and_aligned_cancellations(monk
 
         def send(self, topic, value=None):
             sent_payloads.append((topic, value))
-            return FakeFuture()
+            return FakeFuture(len(sent_payloads) - 1)
 
         def flush(self, timeout=None):
             return None
@@ -835,26 +848,39 @@ def test_stream_trigger_acknowledges_quality_wave_and_aligned_cancellations(monk
         ],
     )
     from tests.test_dashboard_readers import Collection
-    db.collections["streaming_metrics"] = Collection([], "streaming_metrics")
+    db.collections["streaming_metrics"] = Collection([
+        {"_id": NAMESPACE, "event_time_watermark": (datetime.now(timezone.utc) - timedelta(seconds=30)).isoformat()},
+    ], "streaming_metrics")
     with TestClient(create_app(cfg, database=db)) as client:
         resp = client.post("/api/v1/stream/trigger", json={"scenario": scenario, "count": count})
         assert resp.status_code == 200
         data = resp.json()
         assert data["scenario"] == scenario
         assert data["events_sent"] == len(sent_payloads)
+        assert data["acknowledged_offsets"] == {
+            str(partition): max(i for i in range(len(sent_payloads)) if i % 2 == partition) + 1
+            for partition in (0, 1)
+        }
         if scenario == "out_of_order_late":
             assert data["late_events"] > 0
             assert data["duplicate_events"] > 0
             assert data["poison_events"] == 3
-        else:
-            purchases = {row["order_id"]: row for _, row in sent_payloads if row["event_id"].startswith("cu-buy-")}
+        elif scenario == "cancellation_undo":
+            assert data["events_sent"] == count
+            assert data["target_product_id"] == 501
+            assert data["paired_cancel_events"] == (count - 2) // 2
+            purchases = {row["order_id"]: row for _, row in sent_payloads if row["event_type"] == "purchase"}
             cancellations = [row for _, row in sent_payloads if row["event_type"] == "cancel"]
-            assert len(cancellations) == 199
+            assert len(cancellations) == (count - 2) // 2
             for cancel in cancellations:
                 buy = purchases[cancel["order_id"]]
                 assert cancel["event_id"] != buy["event_id"]
                 assert cancel["event_time_epoch_ms"] == buy["event_time_epoch_ms"]
                 assert cancel["event_time_iso"] == buy["event_time_iso"]
+        else:
+            assert data["events_sent"] == count
+            assert len({row["order_id"] for _, row in sent_payloads}) == count
+            assert all(row["add_to_cart_order"] == 1 for _, row in sent_payloads)
 
 
 def test_control_room_benchmarks_projects_live_module4_summary(tmp_path):
@@ -979,8 +1005,17 @@ def test_cold_user_hybrid_fallback_and_cluster_mutex():
             client.app.state.checkpoint_recovery_runner._state["running"] = False
 
 
-def test_exclusive_action_admission_is_atomic_across_concurrent_requests(monkeypatch):
+@pytest.mark.parametrize("first_action,second_route", [
+    ("engine", "/api/v1/cluster/checkpoint-recovery"),
+    ("engine", "/api/v1/stream/stress"),
+    ("stress", "/api/v1/cluster/checkpoint-recovery"),
+    ("stress", "/api/v1/benchmark/engines"),
+    ("stress", "/api/v1/stream/trigger"),
+    ("recovery", "/api/v1/stream/stress"),
+])
+def test_exclusive_action_admission_is_atomic_across_concurrent_requests(monkeypatch, first_action, second_route):
     from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
     import threading
 
     entered = threading.Event()
@@ -999,23 +1034,37 @@ def test_exclusive_action_admission_is_atomic_across_concurrent_requests(monkeyp
 
     with TestClient(_app(ALSDatabase())) as client:
         state = client.app.state
+        state.api_config = replace(state.api_config, kafka_bootstrap_servers="broker:9092")
         state.exclusive_launch_lock = ObservedMutex()
-        runner = state.engine_benchmark_runner
+        runner, first_route = {
+            "engine": (state.engine_benchmark_runner, "/api/v1/benchmark/engines"),
+            "stress": (state.stress_wave_runner, "/api/v1/stream/stress"),
+            "recovery": (state.checkpoint_recovery_runner, "/api/v1/cluster/checkpoint-recovery"),
+        }[first_action]
+
+        def set_running(value):
+            if first_action == "engine":
+                runner._running = value
+            elif first_action == "stress":
+                runner._state.running = value
+            else:
+                runner._state["running"] = value
 
         def delayed_start():
             entered.set()
             assert release.wait(5)
             with runner._lock:
-                runner._running = True
+                set_running(True)
             return runner.snapshot()
 
         monkeypatch.setattr(runner, "start", delayed_start)
         monkeypatch.setattr(state.checkpoint_recovery_runner, "is_available", lambda: True)
+        monkeypatch.setattr(state.stress_wave_runner, "is_available", lambda: True)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            first = pool.submit(client.post, "/api/v1/benchmark/engines")
+            first = pool.submit(client.post, first_route)
             try:
                 assert entered.wait(5)
-                second = pool.submit(client.post, "/api/v1/cluster/checkpoint-recovery")
+                second = pool.submit(client.post, second_route, json={"scenario": "normal", "count": 50})
                 assert second_waiting.wait(5)
             finally:
                 release.set()
@@ -1023,7 +1072,7 @@ def test_exclusive_action_admission_is_atomic_across_concurrent_requests(monkeyp
             response = second.result(timeout=5)
             assert response.status_code == 409
             assert response.json()["error"]["code"] == "cluster_exclusive_conflict"
-        runner._running = False
+        set_running(False)
 
 
 def test_live_serving_does_not_classify_missing_batch_sources_as_a_cold_shopper():
@@ -1031,3 +1080,120 @@ def test_live_serving_does_not_classify_missing_batch_sources_as_a_cold_shopper(
         response = client.get("/api/v1/hybrid/serve/71")
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "snapshot_not_ready"
+
+
+@pytest.mark.parametrize("watermark,code", [
+    (None, "watermark_not_ready"),
+    ("1970-01-01T00:00:00Z", "watermark_not_ready"),
+    ("2099-01-01T00:00:00Z", "event_clock_conflict"),
+])
+@pytest.mark.parametrize("scenario", ["out_of_order_late", "feed_replay", "cancellation_undo"])
+def test_temporal_scenario_requires_a_usable_watermark_before_kafka_send(monkeypatch, watermark, code, scenario):
+    from dataclasses import replace
+    from unittest.mock import Mock
+    import kafka
+
+    producer = Mock()
+    monkeypatch.setattr(kafka, "KafkaProducer", producer)
+    db = ALSDatabase()
+    db.collections["streaming_metrics"] = Collection([
+        {"_id": NAMESPACE, "event_time_watermark": watermark},
+    ], "streaming_metrics")
+    with TestClient(create_app(replace(_config(), kafka_bootstrap_servers="broker:9092"), database=db)) as client:
+        response = client.post("/api/v1/stream/trigger", json={"scenario": scenario, "count": 50})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == code
+    producer.assert_not_called()
+
+
+def test_serving_probe_reports_latency_and_verified_ixscan_plans():
+    now_utc = datetime.now(timezone.utc).replace(microsecond=0)
+    trend_doc = build_document(
+        {
+            "window_start": now_utc - timedelta(seconds=120),
+            "window_end": now_utc - timedelta(seconds=5),
+            "items": [
+                {
+                    "product_id": 502,
+                    "purchase_count_30m": 40,
+                    "purchase_count_120m": 60,
+                    "trend_score": 1.0,
+                    "trend_rank": 1,
+                }
+            ],
+            "_row_count": 1,
+        },
+        source_namespace=NAMESPACE,
+        source_scope="probe_test",
+        top_k=20,
+        config_hash=hashlib.sha256(b"probe test").hexdigest(),
+        published_at=now_utc,
+        retention_seconds=0,
+    )
+    db = ALSDatabase(
+        recommendations=[
+            {"user_id": 71, "product_id": 501, "als_rank": 1, "als_score": 0.9, "ranker_model": "unified_logreg", "model_version": "als-v42", "run_id": "run-42"},
+            {"user_id": 72, "product_id": 502, "als_rank": 1, "als_score": 0.8, "ranker_model": "unified_logreg", "model_version": "als-v42", "run_id": "run-42"},
+        ],
+        products=[
+            {"_id": "graph-v42__501", "graph_version": "graph-v42", "run_id": "run-42", "product_id": 501, "product_name": "Banana", "department": "produce", "neighbor_count": 1, "weighted_degree": 42, "pagerank": 0.5, "top_neighbors": []},
+            {"_id": "graph-v42__502", "graph_version": "graph-v42", "run_id": "run-42", "product_id": 502, "product_name": "Whole Milk", "department": "dairy eggs", "neighbor_count": 1, "weighted_degree": 30, "pagerank": 0.9, "top_neighbors": []},
+        ],
+    )
+    db.collections["realtime_trending_windows"] = Collection([trend_doc], "realtime_trending_windows")
+    with TestClient(_app(db)) as client:
+        resp = client.post(f"/api/v1/serving/probe?source_namespace={NAMESPACE}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total_requests"] == 30
+    assert body["warm_count"] == 24
+    assert body["cold_count"] == 6
+    assert body["throughput_rps"] > 0
+    assert 0 <= body["p50_ms"] <= body["p95_ms"] <= body["max_ms"]
+    plans = {p["collection"]: p for p in body["explain_plans"]}
+    assert plans["user_recommendations"]["winning_stage"] == "IXSCAN"
+    assert plans["user_recommendations"]["index_name"] == "uq_model_user_rank"
+    assert plans["realtime_trending_windows"]["winning_stage"] == "IXSCAN"
+    assert plans["realtime_trending_windows"]["index_name"] == readers.TREND_SELECTION_INDEX_NAME
+
+
+def test_iceberg_metadata_parser_extracts_sizes_properties_and_snapshot_deltas():
+    import json
+    from src.module4.dashboard.lakehouse import _parse_iceberg_metadata_json
+
+    raw = json.dumps({
+        "current-snapshot-id": 2002,
+        "properties": {
+            "instacart.live_semantics": "terminal-order-line",
+            "instacart.kafka.next_offsets": '{"instacart-purchase-events":{"0":42}}',
+            "secret.ignored": "skip-me",
+        },
+        "snapshots": [
+            {
+                "snapshot-id": 2002,
+                "parent-snapshot-id": 2001,
+                "timestamp-ms": 1_760_000_000_000,
+                "summary": {
+                    "operation": "overwrite",
+                    "total-records": "400",
+                    "total-data-files": "1",
+                    "total-files-size": "16384",
+                    "added-records": "200",
+                    "deleted-records": "10",
+                    "added-data-files": "1",
+                    "deleted-data-files": "3",
+                },
+            }
+        ],
+    })
+    parsed = _parse_iceberg_metadata_json(raw, "lakehouse.instacart.live_events")
+    assert parsed["total_size_bytes"] == 16384
+    assert parsed["properties"] == {
+        "instacart.live_semantics": "terminal-order-line",
+        "instacart.kafka.next_offsets": '{"instacart-purchase-events":{"0":42}}',
+    }
+    snap = parsed["snapshots"][0]
+    assert snap["added_records"] == 200
+    assert snap["deleted_records"] == 10
+    assert snap["added_files"] == 1
+    assert snap["deleted_files"] == 3

@@ -7,6 +7,7 @@
 # The Module 4 source digest explicitly hashes this Compose contract.
 !compose.yaml
 !config/pipeline.yaml
+!deploy/spark/log4j2.properties
 !deploy/dashboard/requirements/api.txt
 !deploy/dashboard/requirements/browser.txt
 !src/**/*.py

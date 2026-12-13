@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -184,26 +185,38 @@ def start_demo(run_id: str | None = None, env_file: Path | None = None) -> str:
     return run_id
 
 
-def _load_live_profile() -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
+def _load_live_profile() -> dict[str, object]:
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from src.common.runtime import config_section, read_yaml_mapping
+    from src.common.runtime import config_section, finite_number, positive_int, read_yaml_mapping
 
     root_cfg = read_yaml_mapping(ROOT / "config" / "pipeline.yaml")
-    return (
-        config_section(root_cfg, "profiles", "full"),
-        config_section(root_cfg, "streaming"),
-        config_section(root_cfg, "models", "als"),
-    )
+    startup = dict(config_section(root_cfg, "dashboard", "startup"))
+    for key in ("timeout_seconds", "warmup_events"):
+        positive_int(startup[key], f"dashboard.startup.{key}")
+    finite_number(startup["poll_interval_seconds"], "dashboard.startup.poll_interval_seconds", minimum=0.01)
+    if not 50 <= startup["warmup_events"] <= 3000:
+        raise DemoError("Startup warm-up must be within the scenario API's 50..3000 record limits")
+    return root_cfg
 
 
 def _ensure_full_dataset_prepared(scatter_weeks: int) -> None:
-    """Verify full cleaned Parquet & synthesized event feed exist and are readable."""
+    """Verify full cleaned Parquet & synthesized event feed exist, bootstrapping empty workspaces."""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from src.module1.stage_hdfs import validate_clean_parquets, validate_events_parquet
 
     clean_dir = ROOT / "data" / "clean"
+    if not clean_dir.is_dir() or not any(clean_dir.iterdir()):
+        raw_dir = ROOT / "data" / "raw"
+        if not raw_dir.is_dir() or not any(raw_dir.glob("*.csv")):
+            run([sys.executable, str(Path(__file__).resolve().parents[2] / "scripts" / "fetch_instacart.py")])
+        run([
+            sys.executable, "-m", "src.module1.clean",
+            "--data-dir", str(ROOT / "data"),
+            "--raw-dir", str(raw_dir),
+            "--output-dir", str(clean_dir),
+        ])
     try:
         validate_clean_parquets(clean_dir)
     except (FileNotFoundError, ValueError) as exc:
@@ -255,32 +268,59 @@ def _active_run_is_ready(expected_run_id: str) -> bool:
     return check.returncode == 0 and "READY" in check.stdout
 
 
+def _warm_live_stream(port: int, settings: dict[str, object]) -> None:
+    """Observe a processed primer and first publication before declaring readiness."""
+    count = settings["warmup_events"]
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/v1/stream/trigger",
+        data=json.dumps({"scenario": "normal", "count": count}).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        receipt = json.load(response)
+    if receipt["events_sent"] != count:
+        raise DemoError("Startup warm-up did not acknowledge its requested record count")
+    deadline = time.monotonic() + settings["timeout_seconds"]
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/v1/streaming/metrics?source_namespace=instacart-live", timeout=2,
+            ) as response:
+                metrics = json.load(response)["metrics"]
+            watermark = metrics["event_time_watermark"] if isinstance(metrics, dict) else None
+            if (watermark and datetime.fromisoformat(watermark.replace("Z", "+00:00")).timestamp() > 30
+                    and metrics["session_totals"]["input_rows"] >= count
+                    and metrics["session_totals"]["bundles_created"] > 0):
+                return
+        except (OSError, urllib.error.URLError):
+            pass  # Initial telemetry can be unavailable; the readiness deadline remains binding.
+        time.sleep(settings["poll_interval_seconds"])
+    raise DemoError("Startup warm-up was not verified: waiting for processed input, an initialized watermark and a trend publication")
+
+
 def start_live_demo(*, rebuild: bool = False) -> None:
     """Start the complete live Docker Compose stack on the unified full 206,209-user dataset."""
-    profile, streaming_cfg, als_cfg = _load_live_profile()
-    live_stream = streaming_cfg.get("live", {})
-    scatter_weeks = int(profile["scatter_weeks"])
-    min_support = int(profile["min_support"])
-    pilot_users = int(profile["pilot_users"])
-    graph_min_edge = int(profile["graph_min_edge_weight"])
-    shuffle_parts = int(profile["shuffle_partitions"])
-    als_blocks = int(profile["als_blocks"])
-    executor_memory = str(profile.get("executor_memory", "1280m"))
-    executor_cores = int(profile.get("executor_cores", 2))
-    total_cores = int(profile.get("total_cores", 4))
-    max_trials = int(als_cfg["max_trials"])
-    kafka_partitions = int(streaming_cfg.get("kafka_partitions", 4))
+    pipeline = _load_live_profile()
+    streaming_cfg = pipeline["streaming"]
+    startup = pipeline["dashboard"]["startup"]
+    live_stream = streaming_cfg["live"]
+    scatter_weeks = int(pipeline["synthesis"]["scatter_weeks"])
+    kafka_partitions = int(streaming_cfg["kafka_partitions"])
     run_id = "live"
     port = 18000
 
     _ensure_full_dataset_prepared(scatter_weeks)
+    for subdir in ("namenode", "datanode", "datanode2", "mongodb"):
+        (ROOT / ".docker-state" / subdir).mkdir(parents=True, exist_ok=True)
     stop_live_demo(down_compose=False)
     try:
         run(["docker", "compose", "build", "spark-master"])
         run(["docker", "build", "--target", "api", "-t", LIVE_API_IMAGE, "."])
-        run(["docker", "compose", "up", "-d", "--wait", "kafka", "namenode", "datanode", "spark-master", "spark-worker", "spark-worker-2", "mongodb"])
+        run(["docker", "compose", "up", "-d", "--wait", "kafka", "namenode", "datanode", "datanode-2", "spark-master", "spark-worker", "spark-worker-2", "mongodb"])
         compose = json.loads(run(["docker", "compose", "config", "--format", "json"], capture=True).stdout)
         network = compose["networks"]["default"]["name"]
+        dn2_cid = run(["docker", "compose", "ps", "-q", "datanode-2"], capture=True).stdout.strip()
+        dn2_name = run(["docker", "inspect", "--format", "{{.Name}}", dn2_cid], capture=True).stdout.strip().lstrip("/") if dn2_cid else ""
 
         need_batch = rebuild or not _active_run_is_ready(run_id)
         if need_batch:
@@ -321,10 +361,6 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "-m", "src.module1.lakehouse_ingest",
                     "--master", "spark://spark-master:7077",
                     "--root", "hdfs://namenode:8020/instacart",
-                    "--shuffle-partitions", str(shuffle_parts),
-                    "--executor-memory", str(profile["executor_memory"]),
-                    "--executor-cores", str(profile["executor_cores"]),
-                    "--total-cores", str(profile["total_cores"]),
                     "--summary-out", f"results/module1/{run_id}/iceberg_commit.json",
                 ]
             )
@@ -332,7 +368,6 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                 [
                     "docker", "compose", "run", "--rm", "module2", "all",
                     "--run-id", run_id, "--output", "results/module2",
-                    "--min-support", str(min_support), "--shuffle-partitions", str(shuffle_parts),
                 ]
             )
             run(
@@ -340,13 +375,6 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "docker", "compose", "run", "--rm", "module4", "all",
                     "--run-id", run_id, "--output", "results/module4",
                     "--model-version", f"als-{run_id}", "--graph-version", f"graph-{run_id}",
-                    "--pilot-users", str(pilot_users), "--max-trials", str(max_trials),
-                    "--graph-min-edge-weight", str(graph_min_edge),
-                    "--als-blocks", str(als_blocks),
-                    "--shuffle-partitions", str(shuffle_parts),
-                    "--executor-memory", executor_memory,
-                    "--executor-cores", str(executor_cores),
-                    "--total-cores", str(total_cores),
                 ]
             )
         run(
@@ -367,10 +395,36 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                     "from src.module3.kafka_utils import create_topic; "
                     "shutil.rmtree(Path('/run/checkpoints/stream-live'), ignore_errors=True); "
                     f"create_topic('kafka:29092', 'instacart-purchase-events', partitions={kafka_partitions}, reset=True); "
-                    "create_topic('kafka:29092', 'instacart.events.dlq', partitions=1, reset=True)"
+                    f"create_topic('kafka:29092', {streaming_cfg['dlq_topic']!r}, partitions=1, reset=True)"
                 ),
             ]
         )
+        # A recreated topic starts a new source lifetime; derived Iceberg offsets
+        # and cancellation state must be reset with it, even when batch is reused.
+        run([
+            "docker", "compose", "run", "--rm", "--entrypoint", "python3", "module3",
+            "-m", "src.module3.cli", "iceberg-reset", "--run-id", "live-reset",
+            "--output", "/tmp/live-reset",
+        ])
+        hdfs_rep = int(pipeline["storage"]["hdfs_replication"])
+        run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfsadmin", "-safemode", "wait"])
+        jmx_proc = subprocess.run(
+            ["docker", "compose", "exec", "-T", "namenode", "curl", "-sf", "http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=FSNamesystemState"],
+            cwd=ROOT, check=False, capture_output=True, text=True,
+        )
+        live_dns = 0
+        if jmx_proc.returncode == 0 and jmx_proc.stdout:
+            try:
+                beans = json.loads(jmx_proc.stdout).get("beans") or []
+                live_dns = int(beans[0].get("NumLiveDataNodes") or 0) if beans else 0
+            except (ValueError, KeyError, TypeError):
+                live_dns = 0
+        has_instacart = subprocess.run(
+            ["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-test", "-d", "/instacart"],
+            cwd=ROOT, check=False, capture_output=True, text=True,
+        ).returncode == 0
+        if live_dns >= hdfs_rep and has_instacart:
+            run(["docker", "compose", "exec", "-T", "namenode", "hdfs", "dfs", "-setrep", "-R", "-w", str(hdfs_rep), "/instacart"])
         run(
             [
                 "docker", "compose", "run", "-d", "--name", LIVE_STREAM_CONTAINER, "--entrypoint", "python3",
@@ -379,12 +433,12 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                 "--checkpoint-id", "stream-live", "--checkpoint-root", "/run/checkpoints",
                 "--master", "spark://spark-master:7077", "--bootstrap-servers", "kafka:29092",
                 "--topic", "instacart-purchase-events", "--starting-offsets", "earliest",
-                "--window-short", str(live_stream.get("window_short", streaming_cfg["window_short"])),
-                "--window-long", str(live_stream.get("window_long", streaming_cfg["window_long"])),
-                "--slide", str(live_stream.get("slide", streaming_cfg["slide"])),
-                "--watermark", str(live_stream.get("watermark", streaming_cfg["watermark"])),
-                "--trigger-interval", str(live_stream.get("trigger_interval", streaming_cfg["trigger_interval"])),
-                "--max-offsets-per-trigger", str(live_stream.get("max_offsets_per_trigger", streaming_cfg["full_max_offsets_per_trigger"])),
+                "--window-short", str(live_stream["window_short"]),
+                "--window-long", str(live_stream["window_long"]),
+                "--slide", str(live_stream["slide"]),
+                "--watermark", str(live_stream["watermark"]),
+                "--trigger-interval", str(live_stream["trigger_interval"]),
+                "--max-offsets-per-trigger", str(live_stream["max_offsets_per_trigger"]),
                 "--publish-trend-bundles",
                 "--trend-source-namespace", "instacart-live", "--trend-source-scope", "live_control_room",
                 "--duration-seconds", "0",
@@ -403,36 +457,27 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                 "-e", "MODULE4D_TREND_SOURCE_NAMESPACES=instacart-live",
                 "-e", "MODULE4D_KAFKA_BOOTSTRAP=kafka:29092",
                 "-e", "MODULE4D_KAFKA_TOPIC=instacart-purchase-events",
-                "-e", "MODULE4D_KAFKA_DLQ_TOPIC=instacart.events.dlq",
+                "-e", f"MODULE4D_KAFKA_DLQ_TOPIC={streaming_cfg['dlq_topic']}",
                 "-e", "MODULE4D_SPARK_MASTER=spark://spark-master:7077",
                 "-e", f"MODULE4D_STREAM_CONTAINER={LIVE_STREAM_CONTAINER}",
+                *(["-e", f"MODULE4D_HDFS_FAILOVER_CONTAINER={dn2_name}"] if dn2_name else []),
                 "-e", "MODULE4D_SPARK_MASTER_UI=http://spark-master:8080/",
                 "-e", "MODULE4D_WEBHDFS_URL=http://namenode:9870",
                 LIVE_API_IMAGE, "uvicorn", "src.module4.dashboard.api:create_app", "--factory",
                 "--host", "0.0.0.0", "--port", "8000",
             ]
         )
-        deadline = time.monotonic() + 45
+        deadline = time.monotonic() + startup["timeout_seconds"]
         while time.monotonic() < deadline:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as resp:
                     if resp.status == 200:
                         break
             except (OSError, urllib.error.URLError):
-                time.sleep(1)
+                time.sleep(startup["poll_interval_seconds"])
         else:
             raise DemoError(f"Live Control Room did not respond healthy on http://127.0.0.1:{port}/health")
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/v1/stream/trigger",
-            data=b'{"scenario":"normal","count":120}',
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=10):
-                pass
-        except (OSError, urllib.error.URLError):
-            pass
+        _warm_live_stream(port, startup)
     except Exception:
         stop_live_demo(down_compose=False)
         raise

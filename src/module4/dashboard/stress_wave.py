@@ -14,6 +14,7 @@ from typing import Any
 import uuid
 
 from ...common.runtime import REPOSITORY_ROOT, config_section, finite_number, positive_int, read_yaml_mapping
+from .scenarios import build_kafka_event, tag_order_base
 
 
 @dataclass
@@ -25,6 +26,9 @@ class _StressState:
     elapsed_seconds: float = 0.0
     target_events: int = 0
     events_sent: int = 0
+    base_events_sent: int = 0
+    duplicate_events_sent: int = 0
+    poison_events_sent: int = 0
     emit_rate_ev_s: float = 0.0
     peak_kafka_lag: int = 0
     current_kafka_lag: int | None = None
@@ -74,6 +78,9 @@ class StressWaveRunner:
             "target_events": st.target_events,
             "requested_rate_ev_s": self._settings["rate_ev_s"],
             "events_sent": st.events_sent,
+            "base_events_sent": st.base_events_sent,
+            "duplicate_events_sent": st.duplicate_events_sent,
+            "poison_events_sent": st.poison_events_sent,
             "emit_rate_ev_s": round(st.emit_rate_ev_s, 1),
             "peak_kafka_lag": st.peak_kafka_lag,
             "current_kafka_lag": st.current_kafka_lag,
@@ -103,7 +110,7 @@ class StressWaveRunner:
                 started_at=now,
                 target_events=target_events,
             )
-            self._state.logs.append(f"[0.00s] Starting sustained stress wave: {target_events:,} events @ ~{rate_ev_s:,} ev/s...")
+            self._state.logs.append(f"[0.00s] Starting overload wave: {target_events:,} base records at {rate_ev_s:,} base records/s, plus injected duplicates.")
             snap = self._snapshot_locked()
 
         threading.Thread(
@@ -141,7 +148,7 @@ class StressWaveRunner:
             raise RuntimeError("Kafka consumer offsets are unavailable")
         return {str(partition): int(offset) for partition, offset in offsets.items()}
 
-    def _load_seed_rows(self, count: int) -> list[tuple[int, int, int, int, int, bool]]:
+    def _load_seed_rows(self, count: int) -> list[tuple[int, int, int, int, bool]]:
         feed_path = self._app_root / "data" / "synthesized" / "latest" / "events.parquet"
         if feed_path.is_file():
             import pyarrow.parquet as pq
@@ -150,14 +157,13 @@ class StressWaveRunner:
             rg = random.randrange(max(1, pf.num_row_groups))
             table = pf.read_row_group(
                 rg,
-                columns=["user_id", "order_id", "product_id", "aisle_id", "department_id", "reordered"],
+                columns=["user_id", "product_id", "aisle_id", "department_id", "reordered"],
             )
             rows = table.slice(0, min(count, table.num_rows)).to_pylist()
             if rows:
                 return [
                     (
                         int(r["user_id"]),
-                        int(r["order_id"]),
                         int(r["product_id"]),
                         max(1, int(r["aisle_id"])),
                         max(1, int(r["department_id"])),
@@ -172,7 +178,7 @@ class StressWaveRunner:
         )
         if not docs:
             raise RuntimeError("Published catalog metadata is required for stress events")
-        return [(1 + i, 9_400_000 + i, int(d["product_id"]), int(d["aisle_id"]), int(d["department_id"]), i % 2 == 0)
+        return [(1 + i, int(d["product_id"]), int(d["aisle_id"]), int(d["department_id"]), i % 2 == 0)
                 for i, d in enumerate(docs)]
 
     def _run_wave(self, target_events: int, rate_ev_s: int, t0: float) -> None:
@@ -183,7 +189,8 @@ class StressWaveRunner:
             seed_rows = self._load_seed_rows(min(target_events, 4_000))
             base_doc = self._metrics_snapshot()
             start_batch = int(base_doc.get("batch_id") or 0)
-            tag = uuid.uuid4().hex[:8]
+            tag = uuid.uuid4().hex[:10]
+            order_base = tag_order_base(tag)
             chunk_size = self._settings["chunk_size"]
             chunk_interval = chunk_size / rate_ev_s
             frontier = self._broker_end_offsets(servers)
@@ -226,7 +233,7 @@ class StressWaveRunner:
                     pending = []
                     for j in range(batch_n):
                         idx = sent + j
-                        uid, oid, pid, aisle_id, dept_id, reordered = seed_rows[idx % len(seed_rows)]
+                        uid, pid, aisle_id, dept_id, reordered = seed_rows[idx % len(seed_rows)]
                         if idx % 50 == 1:
                             ev_dt = now_utc - timedelta(seconds=95 + (idx % 20))
                         elif idx % 50 == 2:
@@ -235,34 +242,40 @@ class StressWaveRunner:
                             ev_dt = now_utc - timedelta(seconds=31 + (j % 12))
                         else:
                             ev_dt = now_utc
-                        ev: dict[str, Any] = {
-                            "event_id": f"stress-{tag}-{idx}",
-                            "event_type": "purchase",
-                            "order_id": oid,
-                            "user_id": uid,
-                            "product_id": "MALFORMED" if (idx % 200 == 17) else pid,
-                            "add_to_cart_order": (idx % 6) + 1,
-                            "reordered": reordered,
-                            "aisle_id": aisle_id,
-                            "department_id": dept_id,
-                            "order_dow": ev_dt.weekday(),
-                            "order_hour_of_day": ev_dt.hour,
-                            "event_time_epoch_ms": int(ev_dt.timestamp() * 1000),
-                            "event_time_iso": ev_dt.strftime("%Y-%m-%dT%H:%M:%S.%f"),
-                            "ingestion_time_epoch_ms": int(now_utc.timestamp() * 1000),
-                        }
-                        pending.append(producer.send(self._kafka_topic, value=ev))
+                        ev = build_kafka_event(
+                            event_id=f"stress-{tag}-{idx}",
+                            order_id=order_base + idx,
+                            user_id=uid,
+                            product_id="MALFORMED" if (idx % 200 == 17) else pid,
+                            reordered=reordered,
+                            aisle_id=aisle_id,
+                            department_id=dept_id,
+                            event_time=ev_dt,
+                            ingestion_time=now_utc,
+                            event_type="purchase",
+                        )
+                        pending.append((producer.send(self._kafka_topic, value=ev), False, idx % 200 == 17))
                         if idx % 50 == 3:
-                            pending.append(producer.send(self._kafka_topic, value=ev))
-                    for future in pending:
-                        receipt = future.get(timeout=8)
-                        partition = str(receipt.partition)
-                        frontier[partition] = max(frontier.get(partition, 0), receipt.offset + 1)
+                            pending.append((producer.send(self._kafka_topic, value=ev), True, False))
+                    acknowledged = duplicates = poison = 0
+                    try:
+                        for future, is_duplicate, is_poison in pending:
+                            receipt = future.get(timeout=8)
+                            partition = str(receipt.partition)
+                            frontier[partition] = max(frontier.get(partition, 0), receipt.offset + 1)
+                            acknowledged += 1
+                            duplicates += int(is_duplicate)
+                            poison += int(is_poison)
+                    finally:
+                        emit_elapsed = max(0.05, time.monotonic() - emit_t0)
+                        with self._lock:
+                            self._state.events_sent += acknowledged
+                            self._state.base_events_sent += acknowledged - duplicates
+                            self._state.duplicate_events_sent += duplicates
+                            self._state.poison_events_sent += poison
+                            self._state.emit_rate_ev_s = self._state.events_sent / emit_elapsed
                     sent += batch_n
-                    emit_elapsed = max(0.05, time.monotonic() - emit_t0)
                     with self._lock:
-                        self._state.events_sent += len(pending)
-                        self._state.emit_rate_ev_s = self._state.events_sent / emit_elapsed
                         self._state.progress_pct = min(55, int(5 + 50 * (sent / target_events)))
                         self._state.elapsed_seconds = round(time.monotonic() - t0, 2)
                     observe()
@@ -275,7 +288,7 @@ class StressWaveRunner:
             with self._lock:
                 self._state.phase = "draining"
                 self._state.logs.append(
-                    f"[{time.monotonic() - t0:.2f}s] Emitted {sent:,} events @ {self._state.emit_rate_ev_s:,.0f} ev/s. Tracking maxOffsetsPerTrigger lag drain & RocksDB eviction..."
+                    f"[{time.monotonic() - t0:.2f}s] Acknowledged {self._state.events_sent:,} wire records ({sent:,} base). Observing backlog drainage and state removals independently."
                 )
 
             deadline = time.monotonic() + self._settings["observation_seconds"]
@@ -283,8 +296,6 @@ class StressWaveRunner:
                 lag, cur_batch = observe()
                 with self._lock:
                     st = self._state
-                    st.current_kafka_lag = lag
-                    st.peak_kafka_lag = max(st.peak_kafka_lag, lag)
                     st.elapsed_seconds = round(time.monotonic() - t0, 2)
                     drain_frac = 1.0 - (lag / max(1, st.peak_kafka_lag or target_events))
                     st.progress_pct = min(98, 55 + int(43 * max(0.0, drain_frac)))

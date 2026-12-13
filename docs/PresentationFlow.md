@@ -1,468 +1,444 @@
 ---
-title: "Engineering a Trend-Aware Recommendation Pipeline"
-subtitle: "From purchase history to bounded, recoverable and fresh computation"
-author: "Instacart project team"
-date: "Big Data Storage and Processing"
-lang: en
-aspectratio: 169
-fontsize: 10pt
+title: "A Lambda Architecture for Trend-Aware Grocery Recommendation"
+subtitle: "From next-basket recommendation to bounded Big-Data engineering"
+author: "Group 03 · Big Data Storage and Processing (IT4043E) · HUST SOICT"
+date: "December 2026"
+theme: default
+colortheme: default
+fontsize: 11pt
+classoption:
+  - aspectratio=169
+  - t
 ---
 
-## One recommendation depends on two clocks
+## Project overview: trend-aware grocery recommendation
 
+\phase{1 · Project overview}
 \begin{center}
-\input{latex/figures/two-clocks.tex}
+\includegraphics[width=.92\linewidth,height=.43\textheight,keepaspectratio]{latex/figures/project-overview.pdf}
 \end{center}
 
-**Question:** How can we combine stable purchase habits with changing demand, while keeping computation and state under control?
+- **Repeat & discovery:** Predict weekly staples (**59.0%**) from past orders while surfacing new products (**41.0%**) via ALS and co-purchase graphs.
+- **Live trend awareness:** Detect sudden store-wide demand surges within minutes and promote rising items into every top-20 list.
+- **Cold-start & low latency:** Serve new shoppers immediately from live trends and answer API requests in milliseconds without running Spark online.
 
 ::: notes
-Opening: A grocery recommendation looks like a small output, perhaps twenty products. Behind it are two clocks. Historical behavior tells us what this shopper tends to buy. Recent events tell us which products are gaining demand. We use this application to study data engineering: how much work we create, what happens to late or repeated events, and which version a request actually reads.
-
-Presenting strategy: This deck is the complete argument, not a fixed-duration script. First preserve the reasoning, then select slides for the allotted session. The audience PDF contains the visual argument; these English notes explain it. The report carries exact definitions, SQL, controls, the optimization ledger and caveats. The demo supplies before/after observations. Do not read report paragraphs from the slides.
-
-The instructor's seven-part flow is preserved: motivation and alternatives, data and formulation, methods, results, conclusion. We interleave the problem and its solution where that makes the decision easier to follow. No infrastructure experiment is required to complete the narrative.
+Before diving into the architecture, here is the product we are building. We develop a trend-aware online grocery recommendation system on the 33.82-million-row Instacart dataset. On the left, 59 percent of grocery purchases are repeat staples while 41 percent are products a shopper has never bought before, so we need both personal history and discovery models. On the right, our system delivers four expected features: personalized staple prediction, new-item discovery, minute-level live trend detection, and instant cold-start lists for brand-new shoppers.
 :::
 
-## The output is small. The work behind it can expand.
 
-| Source scope | Computational consequence |
-|---|---|
-| **33.8 million** interactions | Repeated scans, joins and aggregation |
-| **206,209 users**, **49,688 products** | **10.25 billion** possible user-product pairs |
-| A basket grows from 10 to 100 products | Pair expansion grows from **45 to 4,950** |
-| Events arrive over time | State, duplicate handling and freshness |
+## Problem characteristic: two time scales in one cart
 
-\vspace{0.3em}
-
-**Design goal:** Bound expanding work without changing the question being answered.
-
-\sources{Source counts: retained October batch receipt. Pair counts: derived arithmetic. Event rate is synthetic/configured, not an observed public-data arrival rate.}
-
-::: notes
-Distinguish input volume from intermediate volume. Thirty-three million facts is not the same as ten billion user-product combinations. A basket graph has its own expansion even before ranking begins. A streaming query adds a temporal cost because it must remember records or aggregates across batches. These are the reasons for distributed design; a list of five V words would explain less.
-
-The dataset fits on a machine with enough resources. Our claim is that it is a realistic workload for studying mechanisms, not that this project proves an internet-scale service. Later charts show precisely scoped experiments. Report Chapters 1 and 3 contain the arithmetic and limits.
-:::
-
-## Different signals justify different methods
-
-| Signal we need | Method role | Engineering obligation |
-|---|---|---|
-| Repeated personal purchases | Frequency and recency | Grouped temporal history |
-| Shared user-item structure | Implicit ALS | Iterative distributed computation |
-| Related products | Co-purchase graph | Pair expansion and staged graph work |
-| Combine candidate evidence | Logistic ranker | Leakage-safe features and model persistence |
-| New aggregate demand | Streaming trend | Event time, state and versioned output |
-
-**One serving result, with explicit historical and trend cutoffs.**
-
-::: notes
-This is the related-approaches discussion. Explain why each method exists before naming libraries. Popularity is simple but not personal. Personal history misses related products not yet purchased. ALS and the graph offer different candidate sources. The logistic ranker combines evidence, while trends provide a changing aggregate signal. We do not claim a universally best algorithm or present a hyperparameter contest.
-
-The important choice is separating reusable historical computation from fresh event-time computation. This adds artifact coordination, which we must solve at serving time. It also avoids retraining a historical model for every request. The report includes the formulation and full feature dictionary.
-:::
-
-## Orders connect shoppers to products
-
+\phase{2 · Problem \& data characteristics}
 \begin{center}
-\resizebox{0.95\linewidth}{!}{\input{latex/figures/data-contract.tex}}
+\diagram{two-clocks}
 \end{center}
 
-**Grain matters:** one order-product row is an item interaction, not a user or an order.
-
-**Boundary matters:** prior history supplies features; later orders supply evaluation targets.
-
-::: notes
-Walk through one order, its owner and its item rows. Product attributes come from small dimensions. The order table contains orders without labeled item facts, so joining everything without stating the population can change the task. Explain prior versus official train and then chronological holdout. They are related concepts, not interchangeable labels.
-
-Data quality checks include types, required keys, ranges and referential meaning. Before staging we inspect Parquet footers. For content we need stronger invariants. The historical receipt conserved all source interactions and matched fact-event multisets, which detects more than matching total counts. The report lists exact counts and checks.
-:::
-
-## Repetition and a long tail motivate complementary signals
-
-![](latex/figures/product-concentration.pdf){width=87%}
-
-**59.0% of prior item rows are reorders.** Personal history captures habits; global popularity alone concentrates exposure.
-
-\sources{MEASURED DATA PROFILE: all 32,434,489 cleaned prior rows. Products sorted by purchase count. Descriptive evidence, not a recommendation-quality result.}
+- **Returning shoppers:** Weekly grocery habits shift slowly across months of past orders.
+- **Live store surges:** Sudden demand spikes appear within minutes and matter to both returning and new shoppers.
+- **System goal:** Combine both signals in one top-20 list without retraining batch models every minute.
 
 ::: notes
-This figure gives the feature design an empirical starting point. Fifty-nine percent of prior item interactions carry the source reorder flag, so repeated behavior is a substantial signal. At the same time, the distribution is highly concentrated: roughly one percent of the catalog accounts for 42.8 percent of prior purchases. The dashed diagonal is an equal-purchases reference, not an observed alternative dataset.
-
-Popularity is useful as a prior and candidate source, but its concentration motivates adding personal and related-product signals. This does not prove the hybrid improves accuracy. The new profile scanned the existing full cleaned prior table in bounded batches, validated unique order-product keys and retained input hashes. It neither downloaded a dataset nor ran a distributed benchmark. The report has the exact scope and calculation.
+A regular shopper buys milk every week, while on a hot afternoon bottled water suddenly surges across the store. Those two signals run on completely different clocks: weekly history describes one household over months, while a sudden surge describes the whole store over minutes. Our goal is to serve both in one top-20 recommendation list, even for a brand-new shopper with zero history.
 :::
 
-## Synthetic time makes replay reproducible
 
+## Data skew: 59% reorders & 81% head volume
+
+\phase{2 · Problem \& data characteristics}
 \begin{center}
-\resizebox{0.96\linewidth}{!}{\input{latex/figures/time-construction.tex}}
+\includegraphics[width=.84\linewidth,height=.44\textheight,keepaspectratio]{latex/figures/product-concentration.pdf}
 \end{center}
 
-**Event time stays fixed when replay speed changes.**
-
-\sources{CODE: deterministic synthesis and bounded Arrow/user-batch processing. Absolute timestamps are synthetic. Historical receipt: zero monotonicity violations.}
-
-::: notes
-The source has order sequence, gaps and hour information, but not original absolute item-event timestamps. We construct a reproducible time axis. Entity-keyed random choices keep it stable across processing batch sizes; calendar alignment and repair preserve ordering. This lets us test event-time processing, but it cannot establish authentic seasonal demand.
-
-Then separate two independent controls. Changing the source time construction changes event semantics. Changing producer pacing changes wall-clock load. Faster replay should not accidentally make every event more recent. Internally we bound fact reads and expand user batches rather than concatenating all facts in Pandas. The report supplies pseudocode and remaining driver metadata costs.
-:::
-
-## A small history makes the features understandable
-
-**Illustrative user: observed orders 1 through 10.**
-
-| Product | Purchased in orders | Raw recency | Normalized recency |
-|---|---|---:|---:|
-| A | 2, 5, 9 | 1.7004 | 0.909 |
-| B | 9, 10 | 1.8706 | 1.000 |
-
-$$R_{u,p}=\sum_{o\in H_{u,p}}2^{-(10-o)/5}$$
-
-A also has purchase ratio **0.30**, mean repeat gap **3.5 orders**, and recent streak **1/3**.
+- **Dataset scale:** **33.82M** purchase lines across **206,209** households and **49,688** distinct products.
+- **Strong repeat & head skew:** **58.97%** of purchases are reorders, and the top **10%** of items drive **81.4%** of volume.
+- **Multi-signal requirement:** Personal history predicts staples well, while ALS, graphs, and live trends cover discovery and new shoppers.
 
 ::: notes
-Use the same imagined user throughout. Count order age rather than calendar days in this feature. Product A was purchased more often, while B was purchased more recently. That is why frequency and recency are separate. The half-life is five orders in the inspected configuration. User-local normalization makes the largest raw recency equal to one.
-
-These values illustrate the implementation mathematics. They are not an accuracy result. The final model uses ten features, so this table does not predict the final ranking by itself. The report defines all ten and works through cycle alignment as well. This is enough detail for the audience to understand the feature design before seeing its computational cost.
+Looking closely at the dataset explains the workload shape. Nearly 59 percent of purchases are repeat staples, so personal history is strong, yet it can never recommend a new product. Meanwhile, just 10 percent of products account for 81.4 percent of total volume. Supporting repeat habits, product discovery, and live store surges requires three separate workloads: historical aggregations, iterative collaborative and graph models, and real-time streaming.
 :::
 
-## Candidate retrieval bounds detailed feature work
 
+## Hidden quadratic skew: large baskets dominate pairs
+
+\phase{2 · Problem \& data characteristics}
 \begin{center}
-\resizebox{0.96\linewidth}{!}{\input{latex/figures/candidates.tex}}
+\includegraphics[width=.86\linewidth,height=.46\textheight,keepaspectratio]{latex/figures/basket-expansion.pdf}
 \end{center}
 
-**At most 90 candidates per user before deduplication:** 18.56 million pairs across the source user population, instead of 10.25 billion Cartesian pairs.
-
-\sources{DERIVED from configured source caps. This bounds feature/ranking candidates, not every internal ALS operation. Candidate recall remains a quality ceiling.}
+- **Large baskets explode pair counts:** Just **9.4%** of baskets (>20 items) produce **47.7%** of all **238.43M** co-purchase pairs.
+- **All-pairs scoring is infeasible:** Scoring every household against every product creates **10.25B** pairs (>800 GB for 10 features).
+- **Compute cost vs.\ row count:** Raw input size hides quadratic pair growth; expansion must be capped before model training.
 
 ::: notes
-Explain the union, then the deduplication. The reduction matters because every remaining pair may require history, graph and model features. The displayed ceiling is simple arithmetic from current source caps. Overlap usually reduces the union, but we do not claim a measured observed cardinality without a receipt.
-
-The engineering trade-off is recall: a ranker cannot select a product it never receives. We prioritize a bounded, explainable workload rather than an exhaustive Cartesian table. Internal ALS candidate retrieval has its own complexity, so this cap must not be used to claim the whole system is ninety times users. The report separates training scope, inference scope and retrieval scope.
+Row count alone is misleading in grocery analytics. A basket of m products creates m times (m minus 1) over 2 co-purchase pairs. Across 3.21 million prior baskets, the largest 9.4 percent of orders generate nearly half of all 238.43 million raw pairs, causing heavy shuffle skew. Scoring all 206,209 users against all 49,688 products would produce 10.25 billion rows. That physical reality drives every architecture choice that follows.
 :::
 
-## Graph expansion needs a different kind of bound
 
+## Technical overview: two core subsystems
+
+\phase{3 · System architecture \& overview}
 \begin{center}
-\resizebox{0.90\linewidth}{!}{\input{latex/figures/graph-cost.tex}}
+\diagram{architecture}
 \end{center}
 
-**Engineering response:** canonical pairs, edge aggregation, deliberate partitioning and Parquet stage boundaries before iterative graph work.
-
-\sources{CODE plus illustrative basket sizes. A minimum edge weight reduces the retained graph after expansion.}
-
-::: notes
-A basket becomes a clique of co-purchase pairs. Removing duplicate products within a basket and canonicalizing pairs avoids redundant edges, but the quadratic expansion remains. Filtering low-weight edges after aggregation cannot retroactively remove the cost of producing those pairs.
-
-The graph provides affinity to a user's anchors and a separate topology PageRank. We repartition before iterative work and materialize selected wide stages through Parquet to avoid an unwieldy lineage. This costs I/O; it should not be repeated after every transformation. The report makes that trade-off explicit instead of describing staging as free acceleration.
-:::
-
-## Large baskets contribute disproportionate graph work
-
-![](latex/figures/basket-expansion.pdf){width=87%}
-
-**Baskets above 20 items:** 25.3% of item rows, but **47.7% of pair occurrences**.
-
-\sources{DERIVED from the full measured prior-basket profile using k(k-1)/2. Total: 238.4 million pair occurrences before edge aggregation, not distinct graph edges or measured Spark runtime.}
+- **System 1 · Storage, Lakehouse & Stream:** Lambda stack with **HDFS + Parquet + Iceberg 1.12**, **Kafka + RocksDB**, and **MongoDB**.
+- **System 2 · User-Behavior Prediction:** Offline two-stage recommender (**ALS + GraphFrames + ranker**) and online hybrid blending.
+- **15 GiB zero-swap host:** Lambda separates 10-pass batch snapshots from bounded streaming state inside **8.375 GiB** nominal caps.
 
 ::: notes
-The preceding formula now has a dataset-specific consequence. Baskets with more than twenty products are only 9.44 percent of prior baskets. They contain about a quarter of the item rows, yet generate almost half of the raw pair occurrences. Overall, the 32.4 million prior item rows imply 238.4 million unordered pair occurrences before product-pair aggregation.
-
-These are cardinalities derived from validated basket sizes, not a measured Spark self-join output or a count of distinct retained graph edges. This helps explain graph partitioning, staging and skew awareness without inventing a speedup. A post-aggregation minimum edge weight reduces the retained graph, while the cost of producing candidate pairs has already occurred.
+At a high level, our architecture splits cleanly into two subsystems under a Lambda design. System 1 is our Big-Data storage, lakehouse, and streaming platform: HDFS, Parquet, and Apache Iceberg manage versioned batch data; Kafka, Spark Streaming, and RocksDB process live surges; and MongoDB serves indexed snapshots. System 2 is the user-behavior prediction engine running on top of that platform. We present System 1 in depth first, then summarize System 2 concisely.
 :::
 
-## Small dimensions change how facts move
 
+## Problem-to-control mapping across both subsystems
+
+\phase{3 · System architecture \& overview}
+\begingroup\footnotesize
+\renewcommand{\arraystretch}{1.18}
 \begin{center}
-\resizebox{0.95\linewidth}{!}{\input{latex/figures/join-plan.tex}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.30\linewidth}>{\raggedright\arraybackslash}p{0.39\linewidth}@{}}
+\toprule
+\textbf{Subsystem \& Stage} & \textbf{Scale \& Real-World Problem} & \textbf{Big-Data Core Control} \\
+\midrule
+\textbf{S1 · Storage \& history}\newline 33.8M order lines & $\sim$60 open Parquet writers (OOM) \& 142 MB full scans & \textbf{HDFS + Iceberg 1.12:} sorted clustered writes (1/task) \& 108.6$\times$ manifest pruning \\
+\textbf{S1 · Feature \& KPI joins}\newline 32.4M fact $\times$ dims & 292 MB fact shuffle \& 433 MB memory/disk spill & \textbf{Spark SQL:} Broadcast-Hash join (7.10$\times$ faster, 6.1 KB shuffle, 0 B spill) \\
+\textbf{S1 · Live stream \& cancels}\newline bursts, dups, poison \& late & 3.3$\times$ traffic bursts, JVM state OOM \& stale cancels & \textbf{Kafka + RocksDB + Iceberg:} 3,000/5 s cap, off-heap state, DLQ \& tombstones \\
+\textbf{S1 · Serving store}\newline 4.12M recs + live trends & Driver OOM on export, partial reads \& full scans & \textbf{MongoDB:} staged bulk write, atomic rename \& compound \texttt{IXSCAN} \\
+\textbf{S2 · Behavior prediction}\newline 10.25B pairs \& 3.2M baskets & 238.4M skewed graph pairs \& leaked JVM RDDs & \textbf{Spark ML / Graph:} cap $\le$90/user, 96 graph partitions \& explicit RDD cleanup \\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+::: notes
+This table maps every scale problem we encountered on 15 GiB RAM to the exact Big-Data control built for it, grouped by System 1 (storage, query optimization, streaming, and serving store) and System 2 (behavior prediction). Every tool in the stack eliminates one concrete failure mode.
+:::
+
+
+## Lakehouse storage stack: HDFS, Parquet & Apache Iceberg 1.12
+
+\phase{3A · System 1: Storage, query \& stream}
+\begingroup\footnotesize
+\renewcommand{\arraystretch}{1.28}
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.39\linewidth}@{}}
+\toprule
+\textbf{Lakehouse Layer} & \textbf{Role in System 1} & \textbf{Engineering Benefit} \\
+\midrule
+\textbf{HDFS}\newline NameNode + DataNode & Distributed block filesystem (2 $\times$ 512 MiB heaps) & Shared durable storage for raw Parquet, Iceberg tables, and Spark stage cuts \\
+\textbf{Apache Parquet}\newline Columnar data files & Typed narrow schemas (int8/16/32, float32) & High columnar compression and column pruning on analytical scans \\
+\textbf{Apache Iceberg 1.12}\newline Table format & Avro manifests, snapshots \& \texttt{HadoopCatalog} & File-level min/max pruning, atomic \texttt{MERGE INTO}, time-travel \& compaction \\
+\textbf{Apache Spark 3.5.5}\newline Compute engine & Unified batch SQL, MLlib, GraphFrames \& streaming & Reads and writes Iceberg tables in parallel across 2 $\times$ 1,536 MiB executors \\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+::: notes
+Starting with System 1, our Lakehouse combines four cleanly separated layers. HDFS provides distributed block storage. Parquet stores data in compressed columnar files with narrow numeric types. Apache Iceberg 1.12 sits between Parquet and Spark, adding Avro manifest metadata, atomic snapshot commits, row-level MERGE INTO cancellations, and small-file compaction. Spark executes batch SQL, machine learning, and streaming directly over these Iceberg tables.
+:::
+
+
+## Preventing write OOMs: sorted clustered Iceberg writes
+
+\phase{3A · System 1: Storage, query \& stream}
+\begin{center}
+\diagram{lakehouse-write}
 \end{center}
 
-**Controlled comparison:** same projected inputs, same department aggregate, verified physical joins and equal outputs.
+- **Unsorted fanout failure:** Writing 33.82M daily rows without sorting opened ~60 Parquet buffers per executor, crashing 1,536 MiB heaps.
+- **Clustered sorted writes:** Repartitioning and sorting by day bounds each task to **1 open writer**, committing all 7 Iceberg tables in ~3 min.
+- **HDFS Parquet lineage cuts:** Materializing wide intermediate stages to HDFS breaks long Spark DAGs without heavy disk-only RDD caching.
 
 ::: notes
-Start from the question: we want purchases and reorder totals by department. We need a narrow fact input and small product/department keys. A sort-merge join may redistribute and sort keys. Broadcasting a genuinely small dimension lets executors probe it locally, reducing fact-side movement at the cost of replicated dimension memory.
-
-Spark's production AQE may choose or change plans. For this experiment, strategy isolation requires AQE and automatic broadcast selection to be controlled and physical operators verified. A hint written in code is not evidence of the executed plan. Show the result only after this explanation. Exact SQL and validation live in Chapter 5.
+At 33.82 million rows inside 1,536 MiB executors, default unsorted Iceberg writes opened roughly 60 Parquet buffers simultaneously and triggered immediate heap OOMs. Repartitioning and sorting input rows by day with Iceberg's clustered writer dropped that to exactly one open writer per task, committing all seven tables cleanly in about three minutes. We also materialize wide stage outputs to HDFS Parquet instead of caching wide RDDs.
 :::
 
-## Small dimension broadcasts reduced this join workload
 
-![](latex/figures/joins.pdf){width=91%}
+## Query optimization: Spark SQL joins & Iceberg pruning
 
-**Equal department results. Median elapsed time: 17.582 s versus 2.304 s (7.63x).**
-
-\sources{HIST: 2026-10-03, Spark 3.5.5 standalone, 2 cores, one 1 GiB executor, 32 shuffle partitions. One warm-up, three measured repetitions. Earlier source revision.}
-
-::: notes
-Read the two bars as a controlled query result, not a general Spark promise. Both arms compute the same department aggregate from the same prior facts and dimensions. The historical medians are 17.582 and 2.304 seconds. The physical explanation is reduced movement of the large fact side when the dimensions fit.
-
-The receipt is full public data, but from an earlier revision. It is not a current end-to-end Iceberg or Kubernetes benchmark. There are only three measured repetitions in the compact receipt and no retained per-trial uncertainty suitable for an invented error bar. Keep this scope visible even if it makes the result less dramatic.
-:::
-
-## Physical layout helps only when the predicate exposes it
-
-![](latex/figures/pruning.pdf){width=91%}
-
-**Same seven-day selection: 177,739 rows. Median elapsed time: 1.667 s versus 0.075 s (22.25x).**
-
-\sources{HIST: same October batch environment. Compares equivalent date-expression and partition-column predicates. Full-scan timing has a different output scope.}
-
-::: notes
-The data is partitioned by synthetic calendar columns. Two predicates can return the same rows while exposing different opportunities to skip files. Both arms do real aggregate work; the benchmark does not let a metadata-only count become a fake scan.
-
-The relevant denominator is the equivalent date-expression query, not the separate full-scan measurement. The report shows both the semantics and the physical design. Partitioning also creates metadata and small-file costs, which means finer is not always better. This single example connects a SQL choice to storage layout and task work.
-:::
-
-## Cache value depends on how many times we reuse it
-
-![](latex/figures/cache.pdf){width=88%}
-
-$$nU\quad\text{versus}\quad B+(n-1)R$$
-
-\sources{DERIVED cost model from historical medians. Build includes the first result. Predicted benefit starts at two uses under these assumptions; eviction and contention can change it.}
-
-::: notes
-A cached reuse was fast, but there is no free first use. Uncached cost was about 2.110 seconds. Cache build plus first result cost 2.176 seconds, and later reuse cost 0.088 seconds. The lines calculate what repeated identical use would cost if those component medians remain applicable. They are not measurements of every repetition count on the axis.
-
-This is the right place to explain memory ownership. Cache a narrow intermediate shared by real consumers, verify reuse and unpersist when done. For selected wide graph stages we choose Parquet materialization instead. The report records both mechanisms and their costs.
-:::
-
-## Late arrival makes time a correctness problem
-
+\phase{3A · System 1: Storage, query \& stream}
 \begin{center}
-\resizebox{0.96\linewidth}{!}{\input{latex/figures/watermark.tex}}
+\diagram{catalyst-plan}
 \end{center}
 
-**A window can finalize after event-time progress passes its end.** A button click and a Kafka ACK do not establish that condition.
-
-\sources{ILLUSTRATIVE event-time timeline. Watermark progress, batch scheduling and serving publication add different delays.}
-
-::: notes
-Explain event time and arrival time using the diagram. One event can arrive later but still belong to the retained window. A duplicate event ID must not count twice within the deduplication horizon. Once state has been retired, the system no longer promises arbitrary historical correction.
-
-Watermarks bound how long we retain state at the cost of accepting a finite lateness policy. They are not a sleep duration. In append mode, we need further event-time progress and query processing before a finalized result appears. This is why the demo shows the actual watermark rather than pretending a countdown proves readiness.
-:::
-
-## One stateful window supplies volume and recent concentration
-
-$$V=\frac{C_s(L/S)}{C_l+1}\log(1+C_s),\qquad Q=\log(1+C_l)$$
-$$T=\lambda\widehat V+(1-\lambda)\widehat Q$$
-
-| Same long-window count: 20 | Short count | Raw velocity $V$ |
-|---|---:|---:|
-| Product gaining recent demand | 10 | 4.567 |
-| Product with dispersed demand | 2 | 0.419 |
-
-**Purchases contribute +1, cancellations -1; net counts floor at zero.**
-
-\sources{ILLUSTRATIVE with L/S = 4. CODE: one long sliding aggregation with a conditional short tail, then static finalized-batch ranking.}
+- **Broadcast-Hash join:** Broadcasting small catalog tables removes **292 MB** fact shuffle and **433 MB** spill (**7.10x faster** on 32.43M rows).
+- **Iceberg manifest pruning:** Avro min/max bounds skip **64 of 67** files before opening Parquet footers (**108.6x less I/O**; closes plain Parquet's 22.25x date-filter gap).
+- **Memory-aware caching:** Warm Linux page cache leaves only 63 ms between uncached and cached Iceberg reads, avoiding wasteful executor pinning.
 
 ::: notes
-The short signal compares recent concentration against the longer window; the log factor reduces the appeal of a one-event spike. The volume term retains broader support. Max normalization happens within the finalized window, then a deterministic tie-break stabilizes Top-K.
-
-We compute the two counts inside one window state rather than joining two independently aggregated streaming relations. Cancellation events in the deterministic demo share logical event time with their purchases but have distinct IDs. That makes the net-count expectation clear. An arbitrary later cancellation is not a promise to roll back every earlier window. The report gives exact membership and limitations.
+To optimize analytical queries, we focused on three physical execution bottlenecks. First, broadcasting small catalog dimension tables eliminates 292 megabytes of fact-table shuffle and 433 megabytes of spill, delivering a 7.10-times speedup on 32.43 million rows. Second, Iceberg's manifest evaluator prunes 64 of 67 data files before opening a single Parquet footer, cutting 7-day scan I/O by 108.6 times and eliminating plain Parquet's date-expression penalty. Third, we avoid caching DataFrames when the Linux OS page cache already makes repeated scans nearly identical.
 :::
 
-## Bounded admission and bounded state solve different pressures
 
-| Pressure | Mechanism | Evidence to watch |
-|---|---|---|
-| Incoming records outpace processing | Offset cap per trigger | Ingress, processing rate, Kafka lag |
-| Keys/windows accumulate | Watermark and state eviction | Watermark, state rows/bytes, batch duration |
-| Duplicate delivery | Event-ID deduplication horizon | Expected unique counts |
-| Expensive work repeats | Checkpoint continuity | Query identity, offsets and before/after state |
+## Speed layer: detecting live surges with dual windows
 
-**Live profile:** 30 s / 120 s windows, 10 s slide, 30 s lateness allowance.
-
-::: notes
-An admission cap keeps one batch from consuming an unbounded amount of input, but it can increase backlog. A watermark makes old state eligible for cleanup, but it cannot fix CPU starvation or a stalled event-time source. Different metrics reveal different pressures.
-
-The live profile is intentionally short enough to observe. It does not redefine the longer replay configuration. We should not quote a configured replay rate as measured sustainable capacity. A useful stress demo shows whether lag stabilizes and state retires, together with batch durations and acknowledged counts. More events on a counter alone proves little.
-:::
-
-## Recovery belongs to the layer that owns the lost state
-
+\phase{3A · System 1: Storage, query \& stream}
 \begin{center}
-\resizebox{0.96\linewidth}{!}{\input{latex/figures/recovery.tex}}
+\includegraphics[width=.88\linewidth,height=.45\textheight,keepaspectratio]{latex/figures/demand-patterns.pdf}
 \end{center}
 
-**Current acceptance:** recreate a query from its persisted checkpoint and verify continuity. Kubernetes pod replacement is a separate availability mechanism.
+- **Dual-horizon velocity:** Comparing signed **30 s** vs.\ **120 s** counts scores a sharp burst at **4.567** vs.\ **0.419** for steady demand on equal volume.
+- **Single stateful operator:** Folding both horizons into one sliding window (**120 s** window, **10 s** slide) avoids duplicate Kafka reads and state stores.
+- **Append-mode finalization:** Each window emits strictly once after event time passes `window end + 30 s`, handing a clean batch to top-20 ranking.
 
 ::: notes
-This answers the earlier question about Kubernetes recovery. We keep Kubernetes because deployment, process replacement and storage isolation are useful. We keep checkpoint recovery because replacing a process alone does not restore its event-time state. They complement one another.
-
-The existing acceptance check has two query phases in the same Spark session and checks persisted identity/path/input continuity. That is narrower than a driver-pod crash experiment. The worker-pod probe checks replacement readiness and registration, not final application correctness. We do not add worker-scaling experiments on a single VM merely for spectacle. The report and demo should name exactly which layer was exercised.
+In the speed layer, raw 2-minute volume cannot distinguish a sudden flash surge from steady background sales. Folding a 30-second short window and a 120-second long window into one signed streaming operator produces a 10.9-times contrast on identical volume. Running in append mode emits each window exactly once after the 30-second watermark passes, handing a complete batch to global top-20 ranking.
 :::
 
-## Versioned publication keeps reads coherent
 
+## Bounded streaming: Kafka backpressure & off-heap RocksDB
+
+\phase{3A · System 1: Storage, query \& stream}
 \begin{center}
-\resizebox{0.96\linewidth}{!}{\input{latex/figures/publication.tex}}
+\diagram{backpressure}
 \end{center}
 
-**Freshness needs both age and compatible source identity.**
-
-\sources{CODE: immutable bundles, readiness checks and active-pointer validation. This is a serving boundary, not a cross-system transaction.}
+- **Kafka admission cap:** Limiting micro-batches to **3,000 offsets / 5 s** lets **3.3x** traffic bursts wait safely in Kafka partitions.
+- **Off-heap RocksDB state:** Each event updates **12** sliding panes (120 s / 10 s); RocksDB keeps state off the JVM heap inside **768 MiB**.
+- **Lag drain $\neq$ state eviction:** Zero Kafka lag means Spark caught up to the queue; RocksDB evicts rows only when event-time watermarks advance.
 
 ::: notes
-A reader should not see ten new rows and ten old rows because a publisher is halfway through writing. The system prepares an immutable generation, checks completeness and its source pairing, and then exposes the active pointer. Retries can identify an already active version. Readers inspect generation identity, not merely the newest timestamp.
-
-The live lakehouse sink has separate data merges and offset-metadata commits, including a single-partition merge input. This limits its guarantee and throughput scope. We explain those details in the report rather than adding another crowded slide. The important audience conclusion is that publication coherence has an explicit boundary.
+Keeping streaming stable inside 768 MiB executors requires separating ingress rate from state memory. Capping Kafka reads at 3,000 events per 5-second trigger absorbs 3.3-times bursts in Kafka partitions without overwhelming Spark. Because every event spans 12 overlapping sliding panes, storing window and deduplication state off-heap in RocksDB prevents JVM GC pauses. Note that draining Kafka lag is distinct from evicting RocksDB state: rows expire only when newer event timestamps advance the watermark.
 :::
 
-## The components now have a reason to exist
 
+## Fault isolation & Lakehouse ACID: DLQ, checkpoints & cancels
+
+\phase{3A · System 1: Storage, query \& stream}
 \begin{center}
-\resizebox{0.98\linewidth}{!}{\input{latex/figures/architecture.tex}}
+\diagram{lakehouse-acid}
 \end{center}
 
-**Batch artifacts and event-time trends meet at live request-time ranking.**
+- **Bad JSON and crashes:** Shared-schema DLQ quarantines corrupt records (at-most-once); Spark checkpoints recover deduplication after restarts.
+- **Two-layer cancellations:** Cancels inside open **120 s** windows subtract to zero; late cancels write durable Iceberg `MERGE INTO` tombstones.
+- **Time-travel & compaction:** `VERSION AS OF` audits cancelled rows; compaction merges small HDFS files while saved offsets keep retries idempotent.
 
 ::: notes
-Only now show the assembled architecture. The audience already knows the work each branch must do. Trace raw inputs to clean tables, distributed historical features/models, the Kafka event stream and window state, then MongoDB generations and request ranking.
-
-Separate storage roles: HDFS stores files, Parquet is a columnar format, Iceberg manages table metadata and snapshots, Kafka retains the event log, and MongoDB serves indexed documents. A checkpoint is a different state artifact. Do not import Airflow, dbt or other components just because they appeared in the course reference architecture. This diagram describes the repository.
+Real streams encounter corrupt JSON, duplicates, worker crashes, and cancellations arriving after a window closes. Corrupt payloads go to a dead-letter topic, while Spark checkpoints preserve query identity and deduplication across kill-restarts. Inside open windows, matched purchase and cancel events net to zero; after window closure, Iceberg MERGE INTO writes a permanent cancellation tombstone so replayed purchases can never bring back a cancelled line, verified with VERSION AS OF and maintained via small-file compaction.
 :::
 
-## Kubernetes demonstrates deployment integration within one host
 
-**Standalone Spark workers, services and persistent storage** support the six sequential pipeline stages.
+## Serving store: atomic MongoDB swap & compound IXSCAN
 
-| What to claim | Boundary to keep visible |
-|---|---|
-| Team-reported fixture and acceptance completed | Original receipt not available in inspected materials |
-| Pod reconciliation, PVC and network-policy checks | Application state needs its own recovery proof |
-| Portable containerized orchestration | Minikube shares one physical host and resource budget |
+\phase{3A · System 1: Storage, query \& stream}
+\begin{center}
+\diagram{publication}
+\end{center}
 
-\sources{TEAM-REPORTED run: cafe20261216. CODE: current standalone-worker topology and acceptance checks. No multi-node speedup or high-availability claim.}
+- **No half-updated snapshots:** Batch streams **4.12M** records in **5,000**-doc chunks into staging, builds indexes, then swaps atomically under a lease lock.
+- **Online query optimization:** Compound B-tree indexes (`IXSCAN`) serve user and trend lookups in milliseconds with zero full-collection scans.
+- **Zero Spark at request time:** Decoupling MongoDB serving from Spark isolates interactive API latency from batch and streaming workloads.
 
 ::: notes
-This is a completed integration story, not a placeholder saying Kubernetes is pending. The team supplied the success account. We could not locate its original receipt among the inspected materials, so there are no invented completion times or claimed capacity numbers on the slide.
-
-Explain why no new scaling experiment is necessary for this presentation. More worker pods on the same four-core VM share the same physical CPU and memory; that does not establish horizontal speedup. The useful lesson is clear separation between deployment portability, pod availability and application correctness. If the original receipt is recovered, attach it to the report evidence rather than rerunning the system merely for a number.
+To complete System 1, MongoDB serves precomputed batch snapshots and live trend bundles without ever invoking Spark online. Batch writes all 4.12 million recommendations into an isolated staging collection in 5,000-document chunks, builds and validates the compound B-tree indexes, promotes the collection via an atomic rename under a publication lease, and flips a readiness gate. At request time, every query uses an indexed IXSCAN rather than scanning the collection.
 :::
 
-## A controlled stream changed the active serving version
 
-| Retained C8B observation | Result |
-|---|---|
-| Planned / broker-acknowledged / consumed | 48 / 48 / 48 events |
-| Active window A / B top product | Product 1 / product 2 |
-| Complete rows per active version | 20 |
-| Repeat publication of B | Same version and rows |
-| Last watermark-event ACK to bundle visibility | 12.291 s / 7.329 s |
+## Behavior prediction: candidate bounding, ALS & graph
 
-\sources{HIST: controlled synthetic stream, Spark local[2], 2026-10-13, earlier dirty source tree. Two observations, not a latency distribution. No checkpoint restart or accuracy test in this receipt.}
+\phase{3B · System 2: User-behavior prediction}
+\begin{center}
+\diagram{candidates}
+\end{center}
+
+- **Zero-leakage split & 552x cap:** Chronological prior-only training; Stage-1 union (**35+20+15+20** = $\le$ 90/user) cuts **10.25B** pairs to $\le$ **18.56M**.
+- **Distributed models:** Log-compressed implicit ALS (**16x16** blocks), **96**-partition GraphFrames PageRank, and single-pass L2 logistic ranker (10 features).
+- **Explicit RDD cleanup:** PySpark unpersist misses internal Scala RDDs inside ALS and PageRank; explicit cleanup freed **9** GraphX and **2** MLlib RDDs.
 
 ::: notes
-The historical receipt establishes a compact integration proof: the broker accepted the expected events, the query consumed them, the finalized trend changed, and the active serving version advanced coherently. The old rows remained immutable and republishing B returned the same version.
-
-Read the latency label carefully. It begins at the last watermark-advancing event's acknowledgement and ends at bundle visibility. It is neither generic event-to-recommendation latency nor a production SLA. Thirty-six finalized bundle documents across windows are not thirty-six unique input events. The report preserves the historical cleanup caveat and dirty-tree provenance. Those limits are part of good evidence.
+Moving to System 2, our offline prediction engine runs cleanly on top of the Iceberg lakehouse. Every feature and model trains strictly on chronological prior history with zero leakage. Stage-1 retrieval caps each shopper to at most 90 candidates from personal history, ALS, one-hop graph neighbors, and popularity, reducing 10.25 billion possible pairs to at most 18.56 million. GraphFrames PageRank runs on 96 partitions, ALS uses 16-by-16 blocks, and explicit scope cleanup releases 9 GraphX and 2 MLlib internal Scala RDDs after training.
 :::
 
-## Demo A: compare the same computation
 
-**Before:** identify input scope, aggregate and resource measurements.
+## Online recommendation: blending offline & live signals
 
-**Action:** run the sequential engine comparison.
+\phase{3B · System 2: User-behavior prediction}
+\begin{center}
+\diagram{user-freshness}
+\end{center}
 
-**Observe:** reconcile results, then compare elapsed time, completion status and sampled RSS.
-
-**Explain:** distribution adds overhead; the outcome depends on input size and available resources.
+- **Bounded online blend:** FastAPI reads at most **20** personal items and **20** live trending items ($\le$ **40** total) via MongoDB `IXSCAN`.
+- **Returning shoppers:** Linear fusion ($\alpha\hat{s}+\beta\widehat{\mathrm{PR}}+\gamma\hat{T}$ with **0.5 / 0.2 / 0.3**) shifts rankings within seconds during store surges.
+- **New shoppers (cold start):** Shoppers with zero personal history automatically receive live store trends (**0 / 0 / 1**).
 
 ::: notes
-Operator route: use A, Batch efficiency. State the question before pressing Run. Keep input and result semantics visible. Spark RSS covers driver and worker processes; Pandas is a single process. The dashboard's sampling thresholds and deadlines are not hard, perfectly simultaneous cgroup caps. A timeout is a bounded-run outcome, not a completed runtime.
-
-Do not announce a winner in advance. On a small bounded input Pandas may win. The historical join and pruning figures show different, precisely controlled Spark mechanisms and should not be conflated with this engine experiment. Detailed operations remain in the root README Control Room runbook. Capture the actual run's receipt if presenting a live result.
+At request time, FastAPI reads at most 20 personal recommendations and 20 live trending products from MongoDB via indexed IXSCAN lookups and blends them directly. Returning shoppers combine personal score, product PageRank, and live trend velocity with weights 0.5, 0.2, and 0.3, while brand-new shoppers automatically receive live store trends without waiting for the next batch run.
 :::
 
-## Demo B: preserve the expected state
 
-**Before:** state the deterministic purchase/cancel expectation and checkpoint identity.
+## Real systems results on Apache Iceberg 1.12.0
 
-**Action:** run the correctness proof, then checkpoint recovery as a separate exercise.
+\phase{4 · Real observed results \& live proof}
+\begin{center}
+\includegraphics[width=.92\linewidth,height=.45\textheight,keepaspectratio]{latex/figures/iceberg-benchmarks.pdf}
+\end{center}
 
-**Observe:** acknowledged events, offsets, net counts, watermark and recovered state.
-
-**Explain:** query-state continuity and process availability answer different questions.
+- **Broadcast-Hash join:** **7.10x faster** (16.12 s $\rightarrow$ 2.27 s), removing **292 MB** fact shuffle and **433 MB** spill on identical outputs.
+- **Iceberg manifest pruning:** **108.6x less I/O** (141.9 MB $\rightarrow$ 1.31 MB, 67 $\rightarrow$ 3 tasks), eliminating plain Parquet's date-filter penalty.
+- **Full-scale stability:** Broadcast gave no gain at 795K rows; at **33.82M** rows all **9,170** tasks passed with **0** failures in **9.7 GiB** peak RAM.
 
 ::: notes
-Operator route: use B, Streaming resilience. Use the small deterministic proof before rate-controlled stress. Explain duplicates and cancellation event-time membership. Acknowledge that finalized output requires watermark progress, rather than promising an immediate visual change.
-
-Recovery and stress exclude each other because overlapping runs would invalidate the counts and baseline. The current dashboard returns a conflict if an incompatible scenario is active. If showing stress, interpret rates, backlog and state metrics together. This demo is an application-state exercise, not a cosmetic worker kill. A clearly labeled recording with its receipt can show a longer state-retirement sequence if classroom pacing later requires it.
+Here are the live measurements on our Iceberg 1.12.0 cluster, all verified with SHA-256 identical outputs across three runs. Broadcasting small catalog dimensions cuts join runtime 7.10 times by removing 292 megabytes of fact shuffle and 433 megabytes of spill, whereas at 795K rows broadcast gave no speedup at all. On the right, Iceberg's manifest evaluator skips 64 of 67 data files before opening a single Parquet footer. Across the full batch pipeline, all 9,170 Spark tasks finished with zero failures inside 9.7 GiB peak RAM.
 :::
 
-## Demo C: attribute a change to a fresh input
 
-**Before:** fix one user and capture the model, graph and active trend generation.
+## Real recommendation quality & discovery results
 
-**Action:** inject a controlled demand change and wait for a finalized new trend bundle.
+\phase{4 · Real observed results \& live proof}
+\begin{center}
+\includegraphics[width=.90\linewidth,height=.45\textheight,keepaspectratio]{latex/figures/subgroups.pdf}
+\end{center}
 
-**Observe:** request the same user; compare source IDs, component scores and ranking.
-
-**Explain:** live ranking used new demand without retraining the historical model.
+- **Combining signals improves ranking:** Stage-2 10-feature fusion reaches **0.422 NDCG@10** (**+9.1%** over personal frequency; **0.542** on reorders).
+- **Discovering new products:** On unseen items, ALS matches global popularity (0.0265 vs.\ 0.0262) across **226x more products** (2,264 vs.\ 10).
+- **Evaluation limit:** Offline 5-arm ablation uses historical popularity as a static trend proxy; live surge lift requires online A/B testing.
 
 ::: notes
-Operator route: use C, Serving freshness. Keep one user throughout so the audience can attribute the result. Capture before and after source identities and effective weights. A top-ranked product changing is not enough if the model or user also changed. Conversely, a trend component can change without changing the final top product; show the score decomposition and explain why.
-
-Do not make a model accuracy claim from this demonstration. It proves response to changing state. Graph exploration supports interpretability but is optional after the freshness proof. The report describes source readiness and cold-user behavior; the main demo should keep a single controlled path understandable.
+To verify that the distributed pipeline also improves recommendations, we evaluated all 131,209 held-out shoppers chronologically. Combining all ten features lifts NDCG@10 by 9.1 percent over personal frequency and reaches 0.542 on repeat staples. On never-before-bought items, personal frequency drops to zero while ALS matches global popularity's accuracy across 226 times more distinct products, proving the collaborative and graph models deliver real discovery value.
 :::
 
-## Three lessons connect the whole system
 
-1. **Bound work where it expands.** Facts, candidates, graph pairs and stream state need different controls.
-2. **Keep the answer fixed when comparing speed.** Verify outputs, physical work and resource scope.
-3. **Make state and versions explicit.** Checkpoints, snapshots and serving generations solve different problems.
+## Live 4-Tab Control Room walkthrough
 
-**The recommendation workload makes these big-data decisions observable.**
+\phase{4 · Real observed results \& live proof}
+
+\vspace{0.35em}
+
+1. **Tab 1 · Compute \& Plans:** Compare Iceberg join/scan plans and fair **Spark vs.\ Pandas** total memory under an equal **2,048 MiB** cap.
+2. **Tab 2 · Stream \& Recovery:** Run **660** bad/duplicate records, **400** cancel pairs, a **12.2K** burst, and a **kill-restart** (same query continues, 20 replays ignored).
+3. **Tab 3 · Lakehouse ACID:** Sync Kafka into Iceberg, inspect **`VERSION AS OF`** cancel tombstones, and run **small-file compaction**.
+4. **Tab 4 · Lambda Serving:** Run the 30-call MongoDB **`IXSCAN`** check and inject a **+1,000** surge to shift returning and new shopper (**999999999**) ranks.
+
+\vspace{0.45em}
+\sources{Shared-cluster admission control reserves 2 cores for streaming + 2 cores for ad-hoc jobs (HTTP 409 Conflict blocks overlapping runs).}
 
 ::: notes
-Close by returning to the original question. We built a route from stable purchase behavior and changing demand to a small served result. The key learning is how the work and state are bounded, measured and recovered. The report contains the smaller SQL and framework decisions, and the demo shows the boundaries in action.
-
-The remaining limits are specific: synthetic absolute time, bounded ranker training cohort, graph skew, one-host contention, and multi-commit live lakehouse updates. State these when asked; they are not a generic future-work shopping list. Further work should be justified by a real missing guarantee or capacity requirement. Invite questions on the decisions and their evidence.
+Let us now switch live to the browser Control Room and run all four tabs in order: physical plans and fair memory comparison, streaming resilience and checkpoint recovery, Iceberg ACID time-travel and compaction, and live MongoDB IXSCAN serving under a +1,000-event demand surge.
 :::
 
-## Backup: exact guarantees require exact boundaries
 
-| Mechanism | Establishes | Does not alone establish |
-|---|---|---|
-| Broker ACK | Kafka accepted a record | Window finalized or recommendation changed |
-| Iceberg snapshot | One table commit | Atomic update across all tables and offsets |
-| Checkpoint restart | Compatible query-state continuity | Host-loss recovery or all-sink exactly-once |
-| Active serving pointer | Chosen complete version | Global cross-system transaction |
-| Pod replacement | Process availability | Correct recovered application output |
+## Conclusion: scaling recommendations within 15 GiB
+
+\phase{5 · Conclusion}
+
+\vspace{0.35em}
+
+- **Measure real work, not raw row counts:** Large baskets explode into millions of pairs; sliding windows replicate each stream event across **12** panes.
+- **Cap work before adding hardware:** **90**-item candidate caps, **1-writer/task** sorted writes, and RDD cleanup keep **33.82M** rows inside **15 GiB**.
+- **Test physical plans at full scale:** Broadcast joins won **7.10x** at 32.4M rows after showing no gain at 795K; Iceberg manifests cut 7-day reads **108.6x**.
+- **Keep each system responsible for one job:** Kafka buffers bursts, Spark checkpoints recover streams, Iceberg stores durable history, and MongoDB serves indexed reads.
+
+\vspace{0.45em}
+\sources{Scope: deterministic synthetic replay timestamps on one 4-core / 15 GiB host; every control scales directly to multi-node YARN/K8s clusters.}
 
 ::: notes
-Use only when the teacher probes a guarantee. The aim is precise engineering, not a blanket reliability slogan. The report Chapter 6 and Chapter 7 explain the crash boundaries and current limitations. Recovering a process, recovering computation and avoiding duplicate visible effects are separate obligations.
+To conclude: scaling a recommendation system on bounded hardware comes down to controlling the real unit of work. Raw row counts hide quadratic graph pairs, 12 overlapping stream panes, and 60 open Parquet writers. By bounding expansion early, validating physical execution plans at full scale, and keeping each storage and compute system focused on one clear role, our full 33.82M-row Lambda and Iceberg pipeline runs deterministically inside 15 GiB with zero failures. Thank you, and we welcome your questions.
 :::
 
-## Backup: learning validity needs its own checks
 
-- Rebuild history, graph and user features using training-only information.
-- Fit and persist the full feature/scaler/classifier pipeline.
-- Report the 15,000-user ranker training cap separately from inference scope.
-- Evaluate matched cohorts and candidate policies before claiming accuracy lift.
-- Candidate recall limits the ranker; coefficient size is not causal importance.
+## Exact 15 GiB zero-swap memory budget
 
-::: notes
-This is sufficient basic ML discipline for a systems-focused project. We need realistic and valid learning work, but not exhaustive tuning. Historical evaluation from an older ranker must not be rebranded as the current unified model. The current authoring materials do not contain a matched current accuracy experiment, so the main deck makes no accuracy-lift claim.
-:::
+\phase{Appendix · Reference}
+\begingroup\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\begin{center}
+\begin{tabular}{@{}lr>{\raggedright\arraybackslash}p{0.48\linewidth}@{}}
+\toprule
+\textbf{Container / workload} & \textbf{Nominal cap} & \textbf{Memory boundary}\\
+\midrule
+Kafka KRaft broker & 512 MiB & Bounded heap + 24 h / 2 GiB log retention\\
+HDFS NameNode + DataNode & 1,024 MiB & $2 \times 512$ MiB heaps for blocks \& Iceberg metadata\\
+Spark Master + 2 Workers & 1,152 MiB & $3 \times 384$ MiB daemons ($2 \times 3{,}584$ MiB slots)\\
+MongoDB 7.0 WiredTiger & 1,536 MiB & Explicit 1.5 GiB WiredTiger cache ceiling\\
+Active Batch Spark job & 4,352 MiB & 1,280 MiB driver + $2 \times 1{,}536$ MiB executors\\
+\midrule
+\textbf{Total nominal $\rightarrow$ peak RSS} & \textbf{8.375 $\rightarrow$ 9.7 GiB} & \textbf{+1.3 GiB metaspace / Python / OS page cache (0 OOMs)}\\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
 
-## Backup: where to find the smaller optimizations
 
-| Report area | Examples |
-|---|---|
-| Data and preparation | Projected Arrow reads, bounded user batches, writer limits |
-| Distributed batch | Narrow joins, plan checks, pruning, cache amortization |
-| Graph and learning | Candidate caps, staged lineage, training-only histories |
-| Streaming | Offset admission, dedup horizon, RocksDB, state retirement |
-| Serving | Immutable versions, source pairing, admission locks |
+## Design alternatives and trade-offs
 
-**The report ledger records each choice, its purpose and its limit.**
+\phase{Appendix · Reference}
+\begingroup\scriptsize
+\renewcommand{\arraystretch}{1.15}
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.16\linewidth}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.20\linewidth}>{\raggedright\arraybackslash}p{0.31\linewidth}@{}}
+\toprule
+\textbf{Layer} & \textbf{Selected} & \textbf{Alternative} & \textbf{Engineering reason}\\
+\midrule
+Architecture & Lambda + Iceberg & Pure Kappa & Global 10-pass ALS \& PageRank need fixed batch snapshots\\
+Table format & Iceberg (\texttt{HadoopCatalog}) & Plain Parquet / REST & Fixes 22.25$\times$ scan gap \& adds \texttt{MERGE INTO}; REST for multi-writer prod\\
+Stream state & RocksDB off-heap & JVM Heap state & Avoids GC pauses/OOMs across 12 panes in 768 MiB\\
+Stage-2 ML & L2 Logistic Regression & GBDT / Neural & Single-pass distributed convex fit; zero driver collect\\
+Serving & Staged swap + \texttt{IXSCAN} & Upserts / Spark & No partial reads; millisecond indexed lookups\\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
 
-::: notes
-Do not read the optimization ledger aloud. Its purpose is to show the teacher that the project was optimized at several layers and to make those details available in print. The main presentation selects the decisions with the greatest explanatory value; the report provides the many smaller consequences and trade-offs.
-:::
+
+## Four-model comparison and weight sensitivity
+
+\phase{Appendix · Reference}
+\begin{center}
+\includegraphics[width=.94\linewidth,height=.49\textheight,keepaspectratio]{latex/figures/model-ablation.pdf}
+\end{center}
+
+Offline ablation uses historical global popularity as a static trend proxy; live trend lift requires online causal testing.
+
+
+## Strict chronological split (zero leakage)
+
+\phase{Appendix · Reference}
+\begin{center}
+\diagram{temporal-split}
+\end{center}
+
+The held-out evaluation split (**1.38M** rows, **131,209** users) is never touched during feature extraction, ALS, graph, or ranker training.
+
+
+## Five independent fault boundaries
+
+\phase{Appendix · Reference}
+\begingroup\footnotesize
+\renewcommand{\arraystretch}{1.25}
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.37\linewidth}@{}}
+\toprule
+\textbf{Fault Boundary} & \textbf{Recovery Mechanism} & \textbf{Verified Guarantee} \\
+\midrule
+\textbf{Process / Pod Restart} & Container recreated with a new process ID & Does \textbf{not} prove stream checkpoint continuity \\
+\textbf{Spark Checkpoint} & Committed Kafka offsets + RocksDB state & Same query continues (520 unique, 20 duplicates ignored) \\
+\textbf{Kafka DLQ Quarantine} & Driver re-reads corrupt payload offset range & Documented at-most-once if driver crashes mid-batch \\
+\textbf{Iceberg Lakehouse} & ACID snapshots + cancel tombstones & Idempotent \texttt{MERGE INTO} converges safely on replay \\
+\textbf{MongoDB Serving} & Validated staged collection + readiness flag & Atomic collection rename with no partial reads \\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+
+## Single-host Kubernetes deployment topology
+
+\phase{Appendix · Reference}
+\begin{center}
+\diagram{kubernetes}
+\end{center}
+
+Seven infrastructure pods plus one serving API validate containerized orchestration and all six sequential pipeline stages on Minikube.
+
+
+## Selected references
+
+\phase{Appendix · Reference}
+
+- Instacart. *The Instacart Online Grocery Shopping Dataset 2017.*
+- Marz, N. and Warren, J. *Big Data: Principles and Best Practices of Scalable Realtime Data Systems.* Manning, 2015.
+- Hu, Y., Koren, Y., and Volinsky, C. *Collaborative Filtering for Implicit Feedback Datasets.* IEEE ICDM, 2008.
+- Dave, A. et al. *GraphFrames: An Integrated API for Mixing Graph and Relational Queries.* GRADES, 2016.
+- Armbrust, M. et al. *Spark SQL* (SIGMOD 2015) \& *Structured Streaming* (SIGMOD 2018); Apache Iceberg 1.12.0 Specification.

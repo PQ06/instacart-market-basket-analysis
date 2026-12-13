@@ -215,6 +215,20 @@ def test_metrics_reject_duplicate_predictions(spark, duplicate):
         ranking_metrics(predictions, truth)
 
 
+def test_metrics_reject_gaps_in_rank_positions(spark):
+    predictions = spark.createDataFrame([(1, 10, 1), (1, 20, 3)], "user_id int, product_id int, als_rank int")
+    truth = spark.createDataFrame([(1, [20])], "user_id int, ground_truth array<int>")
+    with pytest.raises(ValueError, match="contiguous"):
+        ranking_metrics(predictions, truth, 3)
+
+
+def test_metrics_reject_nonpositive_truth_identity(spark):
+    predictions = spark.createDataFrame([(1, 10, 1)], "user_id int, product_id int, als_rank int")
+    truth = spark.createDataFrame([(0, [10])], "user_id int, ground_truth array<int>")
+    with pytest.raises(ValueError, match="truth contains invalid"):
+        ranking_metrics(predictions, truth)
+
+
 def test_als_save_reload_seed_repeatability_and_cold_user_fallback(spark, tables, tmp_path):
     prior = tables["prior"].join(tables["orders"], "order_id")
     interactions = build_prior_interactions(prior)
@@ -295,3 +309,25 @@ def test_graphframes_failure_is_not_replaced_with_fallback(spark, monkeypatch):
     with pytest.raises(RuntimeError, match="GraphFrames JAR"):
         pagerank(spark.createDataFrame([(1,)], "id int"),
                  spark.createDataFrame([], "src int, dst int"))
+
+
+def test_repeated_als_and_pagerank_release_backend_caches(spark, tables):
+    from src.module4.graph import directed_edges, pagerank
+
+    prior = tables["prior"].join(tables["orders"], "order_id")
+    interactions = build_prior_interactions(prior)
+    vertices = build_vertices(prior, tables["products"])
+    edges = directed_edges(build_edges(prior, 1))
+    sentinel = spark.range(3).cache()
+    sentinel.count()
+    baseline = spark.sparkContext._jsc.getPersistentRDDs()
+    try:
+        for _ in range(2):
+            model = fit_model(interactions, ALSParams(rank=2, max_iter=2), seed=7, blocks=2)
+            assert model.userFactors.count() == 2
+            ranks = pagerank(vertices, edges, max_iter=2, edge_partitions=2)
+            assert ranks.count() == 4
+            assert set(spark.sparkContext._jsc.getPersistentRDDs()) == set(baseline)
+            assert sentinel.count() == 3
+    finally:
+        sentinel.unpersist(blocking=True)

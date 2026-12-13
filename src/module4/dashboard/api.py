@@ -1,9 +1,10 @@
-"""Read-only FastAPI surface for verified Module 4C recommendations and trends."""
+"""Verified recommendations, trends and serialized dashboard experiment controls."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -13,7 +14,7 @@ import uuid
 
 from fastapi import FastAPI, Path as ApiPath, Query, Request
 from fastapi.exceptions import RequestValidationError, ResponseValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pymongo import MongoClient
 from src.common.runtime import REPOSITORY_ROOT, config_section, read_yaml_mapping
@@ -45,9 +46,11 @@ from .evidence import (
     read_orders_distribution,
 )
 from .lakehouse import LakehouseMaintainRunner, read_lakehouse_tables_status
+from .hdfs_failover import HdfsFailoverRunner
 from .engine_benchmark import EngineBenchmarkRunner
 from .checkpoint_recovery import CheckpointRecoveryRunner
 from .stress_wave import StressWaveRunner
+from .scenarios import build_kafka_event, cancellation_wave, tag_order_base
 from .readers import (
     DatabaseReadFailure,
     InvalidSnapshot,
@@ -56,6 +59,7 @@ from .readers import (
     SnapshotNotReady,
     TrendSnapshotIndexUnavailable,
     catalog_name_lookup,
+    probe_live_serving,
     read_cluster_status,
     read_control_room_catalog,
     read_graph_neighbors,
@@ -77,6 +81,7 @@ from .schemas import (
     EvidenceResponse,
     GraphNeighborsResponse,
     HealthResponse,
+    HdfsFailoverResponse,
     HybridServeResponse,
     LakehouseMaintainResponse,
     LakehouseTablesResponse,
@@ -86,6 +91,7 @@ from .schemas import (
     StreamTriggerResponse,
     OrdersDistributionResponse,
     RecommendationResponse,
+    ServingProbeResponse,
     StressWaveResponse,
     TrendResponse,
     CheckpointRecoveryResponse,
@@ -133,6 +139,7 @@ def create_app(
         app.state.demo_settings = {key: dict(config_section(dashboard, key)) for key in ("serving", "stress", "recovery")}
         app.state.last_stream_trigger = None
         app.state.exclusive_launch_lock = threading.Lock()
+        app.state.stream_trigger_running = False
         app.state.engine_benchmark_runner = EngineBenchmarkRunner(
             app.state.api_config.application_root,
             spark_master=app.state.api_config.spark_master,
@@ -144,6 +151,10 @@ def create_app(
             spark_master_ui_url=app.state.api_config.spark_master_ui_url,
             kafka_bootstrap=app.state.api_config.kafka_bootstrap_servers,
             kafka_topic=app.state.api_config.kafka_topic,
+        )
+        app.state.hdfs_failover_runner = HdfsFailoverRunner(
+            webhdfs_url=app.state.api_config.webhdfs_url,
+            target_container=app.state.api_config.hdfs_failover_container,
         )
 
         def _init_db_runners(db_handle: Any) -> None:
@@ -203,10 +214,16 @@ def create_app(
     )
     if _WEB_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_WEB_DIR)), name="control-room-static")
+    asset_version = hashlib.sha256(
+        (_WEB_DIR / "app.js").read_bytes() + (_WEB_DIR / "styles.css").read_bytes()
+    ).hexdigest()[:12]
 
     @app.get("/", include_in_schema=False)
-    def control_room_index() -> FileResponse:
-        return FileResponse(_WEB_DIR / "index.html", media_type="text/html; charset=utf-8")
+    def control_room_index() -> HTMLResponse:
+        return HTMLResponse(
+            (_WEB_DIR / "index.html").read_text(encoding="utf-8").replace("__ASSET_VERSION__", asset_version),
+            headers={"Cache-Control": "no-cache"},
+        )
 
     _EXCEPTION_HANDLERS: tuple[tuple[type[Exception], int, str, str], ...] = (
         (RequestValidationError, 422, "invalid_request", "Request parameters are invalid."),
@@ -465,26 +482,11 @@ def create_app(
         result["observed_at"] = datetime.now(timezone.utc)
         return result
 
-    @app.post(
-        "/api/v1/stream/trigger",
-        response_model=StreamTriggerResponse,
-        responses={503: {"model": ErrorEnvelope}},
-        tags=["control-room"],
-    )
-    def trigger_kafka_scenario(request: Request, payload: StreamTriggerRequest) -> dict[str, Any] | JSONResponse:
+    def _dispatch_kafka_scenario(request: Request, payload: StreamTriggerRequest) -> dict[str, Any] | JSONResponse:
         scenario = payload.scenario
         count = payload.count
         focus_product_id = payload.focus_product_id
         settings: ApiConfig = request.app.state.api_config
-        if request.app.state.checkpoint_recovery_runner.snapshot()["running"]:
-            return _error(request, 409, "recovery_in_progress", "Wait for the recovery check before sending another workload.")
-        if not settings.kafka_bootstrap_servers:
-            return _error(
-                request,
-                503,
-                "streaming_trigger_disabled",
-                "Kafka live scenario trigger is disabled in this isolated read-only deployment.",
-            )
         # Producer-only action: does not consume Spark cluster cores.
         from kafka import KafkaProducer
 
@@ -506,6 +508,11 @@ def create_app(
                     active_wm = _parse_event_time(raw_wm.strip())
                 except ValueError:
                     active_wm = None
+            if scenario in {"out_of_order_late", "feed_replay", "cancellation_undo"}:
+                if active_wm is None or active_wm.timestamp() <= 30:
+                    return _error(request, 409, "watermark_not_ready", "Wait for the startup warm-up watermark before testing temporal scenarios.")
+                if active_wm >= now_utc - timedelta(seconds=18):
+                    return _error(request, 409, "event_clock_conflict", "The active watermark is ahead of the scenario clock; start a fresh live session.")
             graph_ver = pointer.get("graph_version") if isinstance(pointer, dict) else None
             model_ver = pointer.get("model_version") if isinstance(pointer, dict) else None
             g_query = {"graph_version": graph_ver} if graph_ver else {}
@@ -586,97 +593,20 @@ def create_app(
         late_beyond = 0
         dup_count = 0
         poison_count = 0
+        target_pid_out: int | None = focus_product_id
+        paired_cancels = 0
         events: list[dict[str, Any]] = []
-        batch_tag = uuid.uuid4().hex[:8]
+        batch_tag = uuid.uuid4().hex[:10]
         if scenario == "cancellation_undo":
             target_pid, target_aisle, target_dept = focus_tuple or catalog[0]
+            target_pid_out = target_pid
+            paired_cancels = (count - 2) // 2
             anchor_tuple = next((c for c in catalog if c[0] != target_pid), (target_pid, target_aisle, target_dept))
-            buy_count = max(1, (count - 2) // 2)
-            cancel_count = max(1, count - 2 - buy_count)
-            # Align paired purchases and cancellations inside the same [now-38s .. now-32s]
-            # window so Spark's sliding window retracts net counts cleanly before finalizing.
-            for idx in range(buy_count):
-                buy_dt = now_utc - timedelta(seconds=36 + (idx % 3))
-                buy_order = 9_100_000 + idx
-                buy_user = cohort_users[idx % len(cohort_users)]
-                events.append(
-                    {
-                        "event_id": f"cu-buy-{batch_tag}-{idx}",
-                        "event_type": "purchase",
-                        "order_id": buy_order,
-                        "user_id": buy_user,
-                        "product_id": target_pid,
-                        "add_to_cart_order": 1,
-                        "reordered": True,
-                        "aisle_id": target_aisle,
-                        "department_id": target_dept,
-                        "order_dow": buy_dt.weekday(),
-                        "order_hour_of_day": buy_dt.hour,
-                        "event_time_epoch_ms": int(buy_dt.timestamp() * 1000),
-                        "event_time_iso": buy_dt.strftime("%Y-%m-%dT%H:%M:%S.%f"),
-                        "ingestion_time_epoch_ms": int(now_utc.timestamp() * 1000),
-                    }
-                )
-                if idx < cancel_count:
-                    cancel_dt = buy_dt
-                    events.append(
-                        {
-                            "event_id": f"cu-cancel-{batch_tag}-{idx}",
-                            "event_type": "cancel",
-                            "order_id": buy_order,
-                            "user_id": buy_user,
-                            "product_id": target_pid,
-                            "add_to_cart_order": 1,
-                            "reordered": True,
-                            "aisle_id": target_aisle,
-                            "department_id": target_dept,
-                            "order_dow": cancel_dt.weekday(),
-                            "order_hour_of_day": cancel_dt.hour,
-                            "event_time_epoch_ms": int(cancel_dt.timestamp() * 1000),
-                            "event_time_iso": cancel_dt.strftime("%Y-%m-%dT%H:%M:%S.%f"),
-                            "ingestion_time_epoch_ms": int(now_utc.timestamp() * 1000),
-                        }
-                    )
-            # Advance the 30s watermark cleanly to finalize the retracted window.
-            wm_dt = now_utc
-            events.append(
-                {
-                    "event_id": f"cu-wm-{batch_tag}",
-                    "event_type": "purchase",
-                    "order_id": 9_199_998,
-                    "user_id": cohort_users[0],
-                    "product_id": anchor_tuple[0],
-                    "add_to_cart_order": 1,
-                    "reordered": False,
-                    "aisle_id": anchor_tuple[1],
-                    "department_id": anchor_tuple[2],
-                    "order_dow": wm_dt.weekday(),
-                    "order_hour_of_day": wm_dt.hour,
-                    "event_time_epoch_ms": int(wm_dt.timestamp() * 1000),
-                    "event_time_iso": wm_dt.strftime("%Y-%m-%dT%H:%M:%S.%f"),
-                    "ingestion_time_epoch_ms": int(now_utc.timestamp() * 1000),
-                }
+            events = cancellation_wave(
+                count, product=(target_pid, target_aisle, target_dept), anchor=anchor_tuple,
+                users=cohort_users, clock=now_utc, tag=batch_tag,
             )
-            poison_dt = now_utc - timedelta(seconds=2)
-            events.append(
-                {
-                    "event_id": f"cu-poison-{batch_tag}",
-                    "event_type": "invalid_action",
-                    "order_id": 9_199_999,
-                    "user_id": cohort_users[0],
-                    "product_id": target_pid,
-                    "add_to_cart_order": 1,
-                    "reordered": False,
-                    "aisle_id": target_aisle,
-                    "department_id": target_dept,
-                    "order_dow": poison_dt.weekday(),
-                    "order_hour_of_day": poison_dt.hour,
-                    "event_time_epoch_ms": int(poison_dt.timestamp() * 1000),
-                    "event_time_iso": poison_dt.strftime("%Y-%m-%dT%H:%M:%S.%f"),
-                    "ingestion_time_epoch_ms": int(now_utc.timestamp() * 1000),
-                }
-            )
-            poison_count += 1
+            poison_count = 1
         elif scenario == "feed_replay":
             feed_path = settings.application_root / "data" / "synthesized" / "latest" / "events.parquet"
             if not feed_path.is_file():
@@ -695,11 +625,7 @@ def create_app(
                 columns=["user_id", "order_id", "product_id", "add_to_cart_order", "reordered", "aisle_id", "department_id"],
             )
             feed_rows = table.slice(0, min(count, table.num_rows)).to_pylist()
-            beyond_anchor = (
-                min(now_utc - timedelta(seconds=75), active_wm - timedelta(seconds=15))
-                if active_wm is not None
-                else (now_utc - timedelta(seconds=150))
-            )
+            beyond_anchor = min(now_utc - timedelta(seconds=75), active_wm - timedelta(seconds=15))
             for idx, src_row in enumerate(feed_rows):
                 slot = idx % 40
                 if slot == 1:
@@ -712,29 +638,31 @@ def create_app(
                     ev_dt = now_utc - timedelta(seconds=31 + (idx % 14))
                 else:
                     ev_dt = now_utc - timedelta(seconds=idx % 3)
-                ev: dict[str, Any] = {
-                    "event_id": f"fr-{batch_tag}-{idx}",
-                    "order_id": int(src_row["order_id"]),
-                    "user_id": int(src_row["user_id"]),
-                    "product_id": int(src_row["product_id"]),
-                    "add_to_cart_order": max(1, int(src_row["add_to_cart_order"])),
-                    "reordered": bool(src_row["reordered"]),
-                    "aisle_id": max(1, int(src_row["aisle_id"])),
-                    "department_id": max(1, int(src_row["department_id"])),
-                    "order_dow": ev_dt.weekday(),
-                    "order_hour_of_day": ev_dt.hour,
-                    "event_time_epoch_ms": int(ev_dt.timestamp() * 1000),
-                    "event_time_iso": ev_dt.strftime("%Y-%m-%dT%H:%M:%S.%f"),
-                    "ingestion_time_epoch_ms": int(now_utc.timestamp() * 1000),
-                }
+                ev = build_kafka_event(
+                    event_id=f"fr-{batch_tag}-{idx}",
+                    order_id=int(src_row["order_id"]),
+                    user_id=int(src_row["user_id"]),
+                    product_id="MALFORMED" if idx % 100 == 17 else int(src_row["product_id"]),
+                    add_to_cart_order=max(1, int(src_row["add_to_cart_order"])),
+                    reordered=bool(src_row["reordered"]),
+                    aisle_id=max(1, int(src_row["aisle_id"])),
+                    department_id=max(1, int(src_row["department_id"])),
+                    event_time=ev_dt,
+                    ingestion_time=now_utc,
+                )
                 if idx % 100 == 17:
-                    ev["product_id"] = "MALFORMED"
                     poison_count += 1
                 events.append(ev)
                 if idx % 20 == 3:
                     events.append(dict(ev))
                     dup_count += 1
         else:
+            order_base = tag_order_base(batch_tag)
+            beyond_anchor = (
+                min(now_utc - timedelta(seconds=75), active_wm - timedelta(seconds=15))
+                if active_wm is not None
+                else None
+            )
             for idx in range(count):
                 if focus_tuple is not None and scenario == "peak_hour_rush" and idx % 5 != 0:
                     pid, aisle_id, dept_id = focus_tuple
@@ -746,12 +674,6 @@ def create_app(
                     pid, aisle_id, dept_id = focus_tuple
                 if scenario == "out_of_order_late":
                     if idx % 5 == 0:
-                        # Strictly behind Spark's active watermark even across idle pauses (never future-dated).
-                        beyond_anchor = (
-                            min(now_utc - timedelta(seconds=75), active_wm - timedelta(seconds=15))
-                            if active_wm is not None
-                            else (now_utc - timedelta(seconds=150))
-                        )
                         ev_dt = beyond_anchor - timedelta(seconds=(idx % 15))
                         late_beyond += 1
                     elif idx % 5 == 1:
@@ -764,23 +686,19 @@ def create_app(
                     ev_dt = now_utc - timedelta(seconds=31 + (idx % 14))
                 else:
                     ev_dt = now_utc - timedelta(seconds=idx % 3)
-                ev = {
-                    "event_id": f"cr-{batch_tag}-{idx}",
-                    "order_id": 9_000_000 + (idx // 4),
-                    "user_id": cohort_users[idx % len(cohort_users)],
-                    "product_id": pid,
-                    "add_to_cart_order": (idx % 6) + 1,
-                    "reordered": idx % 2 == 0,
-                    "aisle_id": aisle_id,
-                    "department_id": dept_id,
-                    "order_dow": ev_dt.weekday(),
-                    "order_hour_of_day": ev_dt.hour,
-                    "event_time_epoch_ms": int(ev_dt.timestamp() * 1000),
-                    "event_time_iso": ev_dt.strftime("%Y-%m-%dT%H:%M:%S.%f"),
-                    "ingestion_time_epoch_ms": int(now_utc.timestamp() * 1000),
-                }
-                if scenario == "out_of_order_late" and idx % 20 == 7:
-                    ev["product_id"] = "MALFORMED"
+                is_poison = scenario == "out_of_order_late" and idx % 20 == 7
+                ev = build_kafka_event(
+                    event_id=f"cr-{batch_tag}-{idx}",
+                    order_id=order_base + idx,
+                    user_id=cohort_users[idx % len(cohort_users)],
+                    product_id="MALFORMED" if is_poison else pid,
+                    reordered=idx % 2 == 0,
+                    aisle_id=aisle_id,
+                    department_id=dept_id,
+                    event_time=ev_dt,
+                    ingestion_time=now_utc,
+                )
+                if is_poison:
                     poison_count += 1
                 events.append(ev)
                 if scenario == "out_of_order_late" and idx % 10 == 2:
@@ -795,8 +713,13 @@ def create_app(
             )
             try:
                 pending = [producer.send(settings.kafka_topic, value=ev) for ev in events]
+                acknowledged_offsets: dict[str, int] = {}
                 for future in pending:
-                    future.get(timeout=8)
+                    metadata = future.get(timeout=8)
+                    partition = str(metadata.partition)
+                    acknowledged_offsets[partition] = max(
+                        acknowledged_offsets.get(partition, 0), metadata.offset + 1,
+                    )
             finally:
                 producer.close()
         except Exception:
@@ -811,16 +734,38 @@ def create_app(
             "scenario": scenario,
             "topic": settings.kafka_topic,
             "events_sent": len(events),
+            "acknowledged_offsets": acknowledged_offsets,
             "base_events": len(events) - dup_count,
             "late_events": late_within + late_beyond,
             "within_watermark_events": late_within,
             "beyond_watermark_events": late_beyond,
             "duplicate_events": dup_count,
             "poison_events": poison_count,
+            "target_product_id": target_pid_out,
+            "paired_cancel_events": paired_cancels,
             "dispatched_at": now_utc,
         }
         request.app.state.last_stream_trigger = dict(result)
         return result
+
+    @app.post(
+        "/api/v1/stream/trigger",
+        response_model=StreamTriggerResponse,
+        responses={409: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        tags=["control-room"],
+    )
+    def trigger_kafka_scenario(request: Request, payload: StreamTriggerRequest) -> dict[str, Any] | JSONResponse:
+        with request.app.state.exclusive_launch_lock:
+            blocked = _admission_error(
+                request, "stream_trigger", available=bool(request.app.state.api_config.kafka_bootstrap_servers),
+            )
+            if blocked is not None:
+                return blocked
+            request.app.state.stream_trigger_running = True
+            try:
+                return _dispatch_kafka_scenario(request, payload)
+            finally:
+                request.app.state.stream_trigger_running = False
 
     @app.get(
         "/api/v1/control-plane",
@@ -887,14 +832,43 @@ def create_app(
         result["observed_at"] = datetime.now(timezone.utc)
         return result
 
+    @app.post(
+        "/api/v1/serving/probe",
+        response_model=ServingProbeResponse,
+        responses={422: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        tags=["control-room"],
+    )
+    def serving_latency_probe(
+        request: Request,
+        source_namespace: str | None = Query(None, min_length=1, max_length=256),
+    ) -> dict[str, Any] | JSONResponse:
+        settings: ApiConfig = request.app.state.api_config
+        namespace = source_namespace or settings.trend_source_namespaces[0]
+        if namespace not in settings.trend_source_namespaces:
+            return _error(request, 422, "invalid_namespace", "Trend source namespace is not configured.")
+        result = probe_live_serving(
+            request.app.state.database,
+            source_namespace=namespace,
+            application_root=settings.application_root,
+            max_time_ms=settings.max_time_ms,
+        )
+        result["observed_at"] = datetime.now(timezone.utc)
+        return result
+
     def _active_exclusive_action(request: Request) -> str | None:
         state = request.app.state
+        if state.stream_trigger_running:
+            return "stream_trigger"
+        if state.stress_wave_runner.snapshot()["running"]:
+            return "stress_wave"
         if state.engine_benchmark_runner.snapshot().get("running"):
             return "benchmark_engines"
         if state.checkpoint_recovery_runner.snapshot().get("running"):
             return "checkpoint_recovery"
         if state.lakehouse_maintain_runner.snapshot().get("running"):
             return "lakehouse_maintain"
+        if state.hdfs_failover_runner.is_running():
+            return "hdfs_failover"
         return None
 
     def _control_plane_snapshot(request: Request) -> dict[str, Any]:
@@ -904,9 +878,11 @@ def create_app(
             active_owner=_active_exclusive_action(request),
             available_actions={
                 "stream_trigger": bool(settings.kafka_bootstrap_servers),
+                "stress_wave": request.app.state.stress_wave_runner.is_available(),
                 "benchmark_engines": True,
                 "checkpoint_recovery": request.app.state.checkpoint_recovery_runner.is_available(),
                 "lakehouse_maintain": bool(settings.kafka_bootstrap_servers),
+                "hdfs_failover": request.app.state.hdfs_failover_runner.is_available(),
             },
         )
 
@@ -1082,23 +1058,20 @@ def create_app(
     @app.post(
         "/api/v1/stream/stress",
         response_model=StressWaveResponse,
-        responses={503: {"model": ErrorEnvelope}},
+        responses={409: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
         tags=["control-room"],
     )
     def trigger_stress_wave(request: Request) -> dict[str, Any] | JSONResponse:
-        if request.app.state.checkpoint_recovery_runner.snapshot()["running"]:
-            return _error(request, 409, "recovery_in_progress", "Wait for the recovery check before sending another workload.")
-        if not request.app.state.stress_wave_runner.is_available():
-            return _error(
-                request,
-                503,
-                "streaming_trigger_disabled",
-                "Kafka stress wave producer is disabled in this environment.",
+        with request.app.state.exclusive_launch_lock:
+            blocked = _admission_error(
+                request, "stress_wave", available=request.app.state.stress_wave_runner.is_available(),
             )
-        try:
-            snapshot = request.app.state.stress_wave_runner.start()
-        except RuntimeError as exc:
-            return _error(request, 503, "stress_wave_unavailable", str(exc))
+            if blocked is not None:
+                return blocked
+            try:
+                snapshot = request.app.state.stress_wave_runner.start()
+            except RuntimeError as exc:
+                return _error(request, 503, "stress_wave_unavailable", str(exc))
         snapshot["observed_at"] = datetime.now(timezone.utc)
         return snapshot
 
@@ -1120,8 +1093,6 @@ def create_app(
     )
     def trigger_checkpoint_recovery(request: Request) -> dict[str, Any] | JSONResponse:
         with request.app.state.exclusive_launch_lock:
-            if request.app.state.stress_wave_runner.snapshot()["running"]:
-                return _error(request, 409, "stress_in_progress", "Wait for the stress observation to finish before testing recovery.")
             blocked = _admission_error(
                 request,
                 "checkpoint_recovery",
@@ -1133,6 +1104,40 @@ def create_app(
                 snapshot = request.app.state.checkpoint_recovery_runner.start()
             except RuntimeError as exc:
                 return _error(request, 503, "checkpoint_recovery_unavailable", str(exc))
+        snapshot["observed_at"] = datetime.now(timezone.utc)
+        snapshot["control_plane"] = _control_plane_snapshot(request)
+        return snapshot
+
+    @app.get(
+        "/api/v1/lakehouse/hdfs-failover",
+        response_model=HdfsFailoverResponse,
+        tags=["control-room"],
+    )
+    def hdfs_failover_status(request: Request) -> dict[str, Any]:
+        snapshot = request.app.state.hdfs_failover_runner.snapshot()
+        snapshot["observed_at"] = datetime.now(timezone.utc)
+        snapshot["control_plane"] = _control_plane_snapshot(request)
+        return snapshot
+
+    @app.post(
+        "/api/v1/lakehouse/hdfs-failover",
+        response_model=HdfsFailoverResponse,
+        responses={409: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        tags=["control-room"],
+    )
+    def trigger_hdfs_failover(request: Request) -> dict[str, Any] | JSONResponse:
+        with request.app.state.exclusive_launch_lock:
+            blocked = _admission_error(
+                request,
+                "hdfs_failover",
+                available=request.app.state.hdfs_failover_runner.is_available(),
+            )
+            if blocked is not None:
+                return blocked
+            try:
+                snapshot = request.app.state.hdfs_failover_runner.start()
+            except RuntimeError as exc:
+                return _error(request, 503, "hdfs_failover_unavailable", str(exc))
         snapshot["observed_at"] = datetime.now(timezone.utc)
         snapshot["control_plane"] = _control_plane_snapshot(request)
         return snapshot

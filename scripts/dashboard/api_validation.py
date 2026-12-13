@@ -55,6 +55,7 @@ def _copy_context(destination: Path) -> None:
     shutil.copy2(ROOT / "pyproject.toml", destination / "pyproject.toml")
     (destination / "config").mkdir(exist_ok=True)
     shutil.copy2(ROOT / "config/pipeline.yaml", destination / "config/pipeline.yaml")
+    shutil.copytree(ROOT / "deploy/spark", destination / "deploy/spark")
     shutil.copytree(ROOT / "docs/assets", destination / "docs/assets")
     shutil.copytree(ROOT / "src", destination / "src", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     tests_dir = destination / "tests"

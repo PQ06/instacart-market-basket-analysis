@@ -89,6 +89,19 @@ def test_invalid_result_cannot_enable_comparison(tmp_path, invalid):
     assert state.result is None
 
 
+def test_read_output_parses_spark_physical_plan_without_polluting_logs(tmp_path):
+    runner = benchmark.EngineBenchmarkRunner(tmp_path)
+    state = benchmark._EngineState()
+    plan = "== Physical Plan ==\n*(3) SortMergeJoin [order_id#1], [order_id#2], Inner"
+    runner._read_output(
+        state,
+        SimpleNamespace(stdout=io.StringIO("STAGE SortMergeJoin (24 shuffle partitions)\nPLAN " + json.dumps(plan) + "\n")),
+    )
+    assert state.last_stage == "SortMergeJoin (24 shuffle partitions)"
+    assert state.physical_plan == plan
+    assert list(state.logs) == []
+
+
 def test_comparison_reports_mismatch_and_unobserved_memory(tmp_path):
     runner = benchmark.EngineBenchmarkRunner(tmp_path)
     snapshot = runner.snapshot()

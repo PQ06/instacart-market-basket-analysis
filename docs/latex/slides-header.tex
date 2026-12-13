@@ -1,13 +1,25 @@
 \input{latex/common.tex}
+\renewcommand{\diagrammaxheight}{0.44\textheight}
 \setbeamercolor{normal text}{fg=navy,bg=white}
 \setbeamercolor{structure}{fg=teal}
+\setbeamercolor{title}{fg=navy}
+\setbeamercolor{subtitle}{fg=teal}
 \setbeamercolor{frametitle}{fg=navy,bg=white}
 \setbeamerfont{frametitle}{size=\Large,series=\bfseries}
 \setbeamerfont{title}{size=\LARGE,series=\bfseries}
 \setbeamerfont{caption}{size=\scriptsize}
-\setbeamertemplate{navigation symbols}{}
-\setbeamertemplate{footline}{\hfill\color{navy!65}\scriptsize\insertframenumber\hspace{0.65cm}\vspace{0.3cm}}
+\titlegraphic{\includegraphics[height=1.55cm]{latex/figures/logoBK.png}}
+\addtobeamertemplate{frametitle}{}{\vspace{0.12em}{\color{teal!35}\hrule height 0.5pt}}
+\newcommand{\currentphase}{}
+\newcommand{\phase}[1]{\gdef\currentphase{#1}}
+\setbeamertemplate{footline}{%
+  \ifnum\insertframenumber>1
+    \begin{beamercolorbox}[wd=\paperwidth,ht=2.4ex,dp=1.2ex,leftskip=0.7cm,rightskip=0.7cm]{normal text}%
+      \color{navy!65}\scriptsize\currentphase\hfill\insertframenumber\,/\,\inserttotalframenumber
+    \end{beamercolorbox}%
+  \fi
+}
 \setbeamersize{text margin left=0.7cm,text margin right=0.7cm}
 \setbeamertemplate{itemize items}[circle]
 \setbeameroption{hide notes}
-\newcommand{\sources}[1]{\par\vspace{0.4em}{\fontsize{7.2}{8.5}\selectfont\color{navy!75}#1\par}}
+\newcommand{\sources}[1]{\par\vspace{0.25em}{\footnotesize\color{navy!75}#1\par}}

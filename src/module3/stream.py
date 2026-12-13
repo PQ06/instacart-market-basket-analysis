@@ -127,6 +127,7 @@ def run_stream(
     checkpoint_root: Path | None = None,
     on_query_started=None,
     until_complete=None,
+    available_now: bool = False,
 ) -> dict:
     """Run until the duration expires, or indefinitely until interrupted."""
     events = from_kafka(spark, config)
@@ -171,9 +172,8 @@ def run_stream(
             start_offsets, end_offsets = extract_kafka_offset_ranges(progress, config.topic)
             if end_offsets:
                 dlq_sent, samples = route_poison_to_dlq(
-                    config.bootstrap_servers,
-                    config.topic,
-                    config.dlq_topic,
+                    spark,
+                    config,
                     start_offsets,
                     end_offsets,
                 )
@@ -262,7 +262,9 @@ def run_stream(
         .foreachBatch(_foreach)
         .queryName("instacart-realtime-trending")
     )
-    if config.trigger_interval:
+    if available_now:
+        writer = writer.trigger(availableNow=True)
+    elif config.trigger_interval:
         writer = writer.trigger(processingTime=config.trigger_interval)
     query = writer.start()
     started_monotonic = time.monotonic()
@@ -274,6 +276,7 @@ def run_stream(
         "checkpoint_id": checkpoint_identity,
         "checkpoint_state_version": CHECKPOINT_STATE_VERSION,
         "trigger_interval": config.trigger_interval,
+        "trigger_mode": "available_now" if available_now else "processing_time",
         "window_short": config.window_short,
         "window_long": config.window_long,
         "slide": config.slide,
@@ -333,6 +336,8 @@ def run_stream(
                     break
                 query.awaitTermination(min(1.0, remaining))
             _raise_metrics_error()
+            if available_now and query.isActive:
+                raise TimeoutError("Bounded Kafka input did not finish before its hard deadline")
             if not query.isActive:
                 failure = query.exception()
                 if failure is not None:

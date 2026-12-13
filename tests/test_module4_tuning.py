@@ -190,13 +190,10 @@ def test_tuning_selects_full_holdout_winner_and_preserves_evidence_and_cleanup(e
         for name in ("spark.jobGroup.id", "spark.job.description", "spark.job.interruptOnCancel")
     ]
     for index, prediction in enumerate(experiment.predictions):
-        prediction.unpersist.assert_called_once_with(blocking=False)
-        experiment.models[index].userFactors.unpersist.assert_called_once_with(blocking=False)
-        experiment.models[index].itemFactors.unpersist.assert_called_once_with(blocking=False)
-    assert experiment.cleanup == [
-        name for index in range(7)
-        for name in (f"prediction:{index}", f"user_factors:{index}", f"item_factors:{index}")
-    ] + ["full_users", "users", "pilot_training", "pilot_truth", "truth", "training"]
+        prediction.unpersist.assert_not_called()
+        experiment.models[index].userFactors.unpersist.assert_not_called()
+        experiment.models[index].itemFactors.unpersist.assert_not_called()
+    assert experiment.cleanup == ["full_users", "users", "pilot_training", "pilot_truth", "truth", "training"]
     experiment.training.sparkSession.stop.assert_not_called()
 
 
@@ -262,3 +259,13 @@ def test_invalid_experiment_limits_fail_before_data_processing(experiment, optio
         tuning.tune_als(experiment.split, experiment.config, **options)
     assert str(error.value) == message
     experiment.builds.assert_not_called()
+
+
+def test_fixed_configuration_does_not_fit_pilot_or_full_selection_models(experiment):
+    result = tuning.tune_als(experiment.split, experiment.config, 2, 1, evidence_path=experiment.path)
+    assert result["selection_metric"] == "configured_parameters"
+    assert result["selected_params"] == asdict(experiment.params[0])
+    assert result["pilot_trials"] == result["full_validation_trials"] == []
+    experiment.fit.assert_not_called()
+    experiment.builds.assert_not_called()
+    assert json.loads(experiment.path.read_text()) == result

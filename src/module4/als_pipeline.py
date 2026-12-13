@@ -36,7 +36,7 @@ from .evaluation import evaluate_prior_only_hybrid
 from .metrics import EVALUATION_KS, evaluate_methods, evaluation_deltas
 from .ranker import fit_and_score_unified_ranker
 from .split import make_internal_holdout
-from .tuning import _unpersist_model, tune_als
+from .tuning import tune_als
 
 
 def _log(msg: str) -> None:
@@ -121,18 +121,15 @@ def run_als(
     started = time.perf_counter()
     _log("[MODULE 4][PHASE 1/7] Building prior interactions & holdout split...")
     cached = []
-    publish_recommendations_frame = None
-    retain_publish_frame = False
     try:
         interactions = stage_parquet(build_prior_interactions(prior), "als_interactions")
         train_truth = stage_parquet(build_train_truth(tables), "als_train_truth")
         all_prior_users = stage_parquet(prior.select("user_id").distinct(), "als_prior_users")
-        cached.extend((interactions, train_truth, all_prior_users))
 
         official_train_orders = tables["orders"].where("eval_set = 'train'").select("order_id")
         split = make_internal_holdout(prior, official_train_orders)
 
-        _log(f"[MODULE 4][PHASE 2/7] Tuning ALS hyperparameters ({pilot_users} pilot users, max {max_trials} trials)...")
+        _log(f"[MODULE 4][PHASE 2/7] Resolving ALS parameters (configured when max_trials=1; requested={max_trials})...")
         tuning = tune_als(
             split,
             config,
@@ -185,21 +182,14 @@ def run_als(
             ]
             verification_users = spark.createDataFrame([(u,) for u in verification_user_ids], "user_id int")
             verification = recommend_top_k(model, verification_users, config.recommendation_k)
-            try:
-                before_save = verification.orderBy("user_id", "als_rank").collect()
-            finally:
-                verification.unpersist(blocking=False)
+            before_save = verification.orderBy("user_id", "als_rank").collect()
             _log(f"[MODULE 4][PHASE 4/7] Saving model to {model_path}...")
             save_model(model, model_path)
             hdfs_write_json(spark, marker_path, expected_model_metadata)
-            _unpersist_model(model)
             _log("[MODULE 4][PHASE 4/7] Reloading model from HDFS and verifying Top-K matches...")
             model = load_model(model_path)
             verification = recommend_top_k(model, verification_users, config.recommendation_k)
-            try:
-                after_load = verification.orderBy("user_id", "als_rank").collect()
-            finally:
-                verification.unpersist(blocking=False)
+            after_load = verification.orderBy("user_id", "als_rank").collect()
             if len(before_save) != len(after_load) or any(
                 (left.user_id, left.product_id, left.als_rank) != (right.user_id, right.product_id, right.als_rank)
                 or abs(left.als_score - right.als_score) > 1e-6
@@ -264,7 +254,6 @@ def run_als(
         cached.extend((fallback_products, popular_products))
 
         all_factor_recommendations = recommend_top_k(model, factor_users, evaluation_k)
-        cached.append(all_factor_recommendations)
 
         _log("[MODULE 4][PHASE 5/7] Fitting vectorized Stage-1+Stage-2 MLlib ranker (History + ALS + 1-Hop Graph)...")
         ranker_result = fit_and_score_unified_ranker(
@@ -286,7 +275,6 @@ def run_als(
             user_features_snapshot_id=user_features_snapshot_id,
         )
         unified_all_users = ranker_result["recommendations"]
-        cached.append(unified_all_users)
 
         publish_recommendations_frame = stage_parquet(
             unified_all_users.where(F.col("als_rank") <= config.recommendation_k),
@@ -300,6 +288,7 @@ def run_als(
             model_report["product_factors"],
         )
 
+        _log("[MODULE 4][PHASE 6/7] Evaluating chronological cohorts and baselines...")
         all_als_for_truth = all_factor_recommendations.join(truth_users, "user_id", "inner")
         no_factor_predictions = truth_users.join(
             all_als_for_truth.select("user_id").distinct(), "user_id", "left_anti"
@@ -396,6 +385,7 @@ def run_als(
             "als_vs_baseline_deltas": evaluation_deltas(cohort_reports),
             "fallback": "global prior popularity for users without ALS user factors in all-user evaluation only",
         }
+        _log("[MODULE 4][PHASE 7/7] Evaluating prior-only hybrid sensitivity...")
         hybrid_evaluation = evaluate_prior_only_hybrid(
             interactions=interactions,
             als_recommendations=all_als_recommendations,
@@ -420,7 +410,6 @@ def run_als(
             evaluation["publication_k"] = config.recommendation_k
             evaluation["evaluation_k"] = evaluation_k
         tuning["final_model"] = model_report
-        retain_publish_frame = True
         return {
             "tuning": tuning,
             "ranker": ranker_result["summary"],
@@ -437,5 +426,3 @@ def run_als(
         clear_job_group(spark.sparkContext)
         for frame in reversed(cached):
             frame.unpersist(blocking=False)
-        if not retain_publish_frame and publish_recommendations_frame is not None:
-            publish_recommendations_frame.unpersist(blocking=False)

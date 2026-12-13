@@ -32,6 +32,7 @@ def cli_runtime(monkeypatch):
     spark.version = "3.5.5"
     spark.conf.get.return_value = ""
     spark._jvm.java.lang.System.getProperty.return_value = "17.0.14"
+    spark._jvm.java.lang.Runtime.getRuntime.return_value.maxMemory.return_value = 1342177280
     spark.sparkContext.getConf.return_value.getAll.return_value = [
         ("spark.master", "local[2]"),
         ("spark.sql.shuffle.partitions", "8"),
@@ -79,7 +80,10 @@ def test_validate_records_revision_and_environment(tmp_path, monkeypatch, cli_ru
     assert datetime.fromisoformat(environment["timestamp_utc"]).utcoffset().total_seconds() == 0
     assert environment["spark"] == "3.5.5"
     assert environment["java"] == "17.0.14"
-    assert environment["spark_conf"] == {"spark.master": "local[2]", "spark.sql.shuffle.partitions": "8"}
+    assert environment["spark_conf"] == {
+        "spark.master": "local[2]", "spark.sql.shuffle.partitions": "8",
+        "spark.driver.actualMaxHeapBytes": "1342177280",
+    }
     cli_runtime.stop.assert_called_once_with()
 
 

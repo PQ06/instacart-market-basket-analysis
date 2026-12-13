@@ -18,7 +18,7 @@ def test_cli_commands_preserve_defaults_and_explicit_experiment_arguments():
     parser = cli.build_parser()
     defaults = {
         name: None for name in (
-            "root", "master", "shuffle_partitions", "graph_min_edge_weight",
+            "root", "master", "shuffle_partitions", "graph_min_edge_weight", "graph_partitions",
             "executor_memory", "executor_cores", "total_cores", "als_blocks",
             "source_receipt", "run_id", "model_version", "graph_version",
         )
@@ -106,7 +106,7 @@ def test_tuning_imports_independently_without_cli_or_spark():
 def test_source_digest_covers_relocated_tuning_implementation(tmp_path, monkeypatch):
     from src.module4 import config
     for name in ("config/pipeline.yaml", "scripts/module4.py", "scripts/module4_smoke.py", "Dockerfile",
-                 "compose.yaml", "requirements.txt", "requirements-dev.txt", "src/module4/tuning.py"):
+                 "compose.yaml", "requirements.txt", "requirements-dev.txt", "deploy/spark/log4j2.properties", "src/module4/tuning.py"):
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((cli.REPOSITORY_ROOT / name).read_bytes())

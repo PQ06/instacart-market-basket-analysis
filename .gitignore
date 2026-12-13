@@ -15,6 +15,7 @@ venv/
 !.env.example
 # Generated experiment outputs and runtime state
 /results/
+/.docker-state/
 /spark-warehouse/
 /metastore_db/
 derby.log
@@ -33,3 +34,6 @@ derby.log
 /output/pdf/*.snm
 /output/pdf/*.vrb
 /output/pdf/*.synctex.gz
+
+/output/pdf/*.bbl
+/output/pdf/*.blg

@@ -6,6 +6,9 @@
     "memory": "16gb"
   },
   "features": {
+    "ghcr.io/devcontainers/features/sshd:1": {
+      "version": "latest"
+    },
     "ghcr.io/devcontainers/features/docker-in-docker:2": {
       "version": "latest",
       "dockerDashComposeVersion": "v2"
@@ -29,5 +32,6 @@
       "label": "HDFS NameNode UI"
     }
   },
-  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt -r deploy/dashboard/requirements/api.txt && pip install --no-cache-dir ruff pytest"
+  "postCreateCommand": "bash .devcontainer/setup.sh",
+  "postStartCommand": "bash .devcontainer/setup.sh"
 }

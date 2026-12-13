@@ -29,6 +29,7 @@ services:
       KAFKA_LOG_RETENTION_BYTES: "2147483648"
       KAFKA_LOG_SEGMENT_MS: "3600000"
       KAFKA_LOG_CLEANUP_POLICY: "delete"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
       interval: 5s
@@ -45,17 +46,23 @@ services:
     environment:
       CLUSTER_NAME: instacart
       CORE_CONF_fs_defaultFS: "hdfs://namenode:8020"
-      HDFS_CONF_dfs_replication: "1"
+      HDFS_CONF_dfs_replication: "2"
+      HDFS_CONF_dfs_heartbeat_interval: "1"
+      HDFS_CONF_dfs_namenode_heartbeat_recheck___interval: "2000"
+      HDFS_CONF_dfs_namenode_stale_datanode_interval: "6000"
+      HDFS_CONF_dfs_namenode_avoid_read_stale_datanode: "true"
+      HDFS_CONF_dfs_namenode_avoid_write_stale_datanode: "true"
       HDFS_CONF_dfs_webhdfs_enabled: "true"
       HDFS_CONF_dfs_namenode_webhdfs_allowed_hosts: "*"
       HADOOP_OPTIONAL_TOOLS: hadoop-azure
+      HADOOP_HEAPSIZE_MAX: "512m"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9870/"]
       interval: 10s
       timeout: 5s
       retries: 30
     volumes:
-      - namenode_data:/hadoop/dfs/name
+      - ./.docker-state/namenode:/hadoop/dfs/name
 
   datanode:
     image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
@@ -64,16 +71,41 @@ services:
       - "9864:9864"
     environment:
       CORE_CONF_fs_defaultFS: "hdfs://namenode:8020"
-      HDFS_CONF_dfs_replication: "1"
+      HDFS_CONF_dfs_replication: "2"
+      HDFS_CONF_dfs_heartbeat_interval: "1"
       HDFS_CONF_dfs_datanode_webhdfs_enabled: "true"
       SERVICE_PRECONDITION: "namenode:9870"
+      HADOOP_HEAPSIZE_MAX: "512m"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9864/"]
       interval: 10s
       timeout: 5s
       retries: 30
     volumes:
-      - datanode_data:/hadoop/dfs/data
+      - ./.docker-state/datanode:/hadoop/dfs/data
+
+  datanode-2:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    hostname: datanode-2
+    ports:
+      - "9865:9864"
+    environment:
+      CORE_CONF_fs_defaultFS: "hdfs://namenode:8020"
+      HDFS_CONF_dfs_replication: "2"
+      HDFS_CONF_dfs_heartbeat_interval: "1"
+      HDFS_CONF_dfs_datanode_webhdfs_enabled: "true"
+      SERVICE_PRECONDITION: "namenode:9870"
+      HADOOP_HEAPSIZE_MAX: "512m"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9864/"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      namenode:
+        condition: service_healthy
+    volumes:
+      - ./.docker-state/datanode2:/hadoop/dfs/data
 
   spark-master:
     build:
@@ -85,6 +117,7 @@ services:
     entrypoint: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
     environment:
       SPARK_MASTER_HOST: spark-master
+      SPARK_DAEMON_MEMORY: "384m"
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -94,6 +127,8 @@ services:
       namenode:
         condition: service_healthy
       datanode:
+        condition: service_healthy
+      datanode-2:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/json/')"]
@@ -109,6 +144,8 @@ services:
     image: instacart-spark:3.5.5
     hostname: spark-worker
     entrypoint: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2", "--memory", "3584m", "spark://spark-master:7077"]
+    environment:
+      SPARK_DAEMON_MEMORY: "384m"
     volumes:
       - .:/workspace
       - stream_checkpoint_data:/run/checkpoints
@@ -129,6 +166,8 @@ services:
     image: instacart-spark:3.5.5
     hostname: spark-worker-2
     entrypoint: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2", "--memory", "3584m", "spark://spark-master:7077"]
+    environment:
+      SPARK_DAEMON_MEMORY: "384m"
     volumes:
       - .:/workspace
       - stream_checkpoint_data:/run/checkpoints
@@ -145,7 +184,7 @@ services:
     image: mongo:7.0.16
     command: ["mongod", "--wiredTigerCacheSizeGB", "1.5"]
     volumes:
-      - mongodb_data:/data/db
+      - ./.docker-state/mongodb:/data/db
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 10s
@@ -182,7 +221,7 @@ services:
       MODULE3_ROOT: hdfs://namenode:8020/instacart
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       MONGODB_URI: mongodb://mongodb:27017/instacart
-      PYSPARK_SUBMIT_ARGS: --driver-memory 1g --conf spark.driver.host=module3 --conf spark.driver.bindAddress=0.0.0.0 pyspark-shell
+      PYSPARK_SUBMIT_ARGS: --conf spark.driver.host=module3 --conf spark.driver.bindAddress=0.0.0.0 pyspark-shell
     volumes:
       - .:/workspace
       - stream_checkpoint_data:/run/checkpoints
@@ -205,7 +244,7 @@ services:
       MODULE4_ROOT: hdfs://namenode:8020/instacart
       MONGODB_URI: mongodb://mongodb:27017/instacart
       MODULE4_MONGO_TEST_URI: mongodb://mongodb:27017
-      PYSPARK_SUBMIT_ARGS: --driver-memory 2048m --conf spark.ui.showConsoleProgress=false --conf spark.driver.host=module4 --conf spark.driver.bindAddress=0.0.0.0 pyspark-shell
+      PYSPARK_SUBMIT_ARGS: --conf spark.driver.host=module4 --conf spark.driver.bindAddress=0.0.0.0 pyspark-shell
     volumes:
       - .:/workspace
     depends_on:
@@ -213,7 +252,4 @@ services:
         condition: service_healthy
 
 volumes:
-  namenode_data:
-  datanode_data:
-  mongodb_data:
   stream_checkpoint_data:

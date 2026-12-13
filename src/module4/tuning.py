@@ -48,7 +48,6 @@ def _trial_grid(max_trials: int = 12) -> list[ALSParams]:
             "strength_col",
             "recommendation_k",
             "als_blocks",
-            "shuffle_partitions",
             "pilot_users",
             "max_trials",
         }:
@@ -140,8 +139,6 @@ def _run_trial(
         "status": "failed",
     }
     total_started = time.perf_counter()
-    model = None
-    recommendations = None
     spark_context.setJobGroup(job_group, job_description, True)
     try:
         fit_started = time.perf_counter()
@@ -167,18 +164,9 @@ def _run_trial(
         trial["traceback"] = redact_sensitive_text(traceback.format_exc())
     finally:
         clear_job_group(spark_context)
-        if recommendations is not None:
-            recommendations.unpersist(blocking=False)
-        if model is not None:
-            _unpersist_model(model)
     trial["total_runtime_ms"] = round((time.perf_counter() - total_started) * 1000, 3)
     return trial
 
-
-def _unpersist_model(model):
-    for factors in (model.userFactors, model.itemFactors):
-        if factors is not None:
-            factors.unpersist(blocking=False)
 
 
 def tune_als(
@@ -194,6 +182,16 @@ def tune_als(
     if not 1 <= max_trials <= 12:
         raise ValueError("max_trials must be between 1 and 12")
     trial_params = _trial_grid(max_trials)
+    if max_trials == 1:
+        state = {
+            "status": "passed", "selection_metric": "configured_parameters",
+            "selected_params": asdict(trial_params[0]), "seed": config.seed,
+            "max_pilot_trials": 0, "pilot_trials": [], "full_validation_trials": [],
+            "official_train_used": False,
+        }
+        if evidence_path is not None:
+            save_redacted_json(evidence_path, state)
+        return state
     from pyspark import StorageLevel
     started = time.perf_counter()
     full_training = build_prior_interactions(split["training"]).persist(StorageLevel.MEMORY_AND_DISK)
@@ -356,7 +354,3 @@ def tune_als(
         pilot_truth.unpersist(blocking=False)
         full_truth.unpersist(blocking=False)
         full_training.unpersist(blocking=False)
-        for key in ("training", "validation"):
-            frame = split.get(key)
-            if frame is not None:
-                frame.unpersist(blocking=False)

@@ -54,10 +54,13 @@ import json, sys, time
 import pandas as pd
 prior_path, orders_path = sys.argv[1:]
 t0 = time.monotonic()
+print("STAGE load_parquet", flush=True)
 print("Loading prior facts and order keys into Pandas", flush=True)
 prior = pd.read_parquet(prior_path, columns=["order_id", "product_id", "reordered"])
 orders = pd.read_parquet(orders_path, columns=["order_id", "user_id"])
+print("STAGE hash_merge", flush=True)
 merged = prior.merge(orders, on="order_id")
+print("STAGE groupby_agg", flush=True)
 up = merged.groupby(["user_id", "product_id"], as_index=False).agg(
     purchase_count=("order_id", "count"), reorder_sum=("reordered", "sum"))
 up["user_id"] = up.user_id.astype("int64")
@@ -82,6 +85,7 @@ builder = (SparkSession.builder.master(master).appName("engine-capacity-experime
     .config("spark.driver.memory", cfg["spark_driver_memory"])
     .config("spark.executor.memory", cfg["spark_executor_memory"])
     .config("spark.sql.shuffle.partitions", str(cfg["shuffle_partitions"]))
+    .config("spark.sql.autoBroadcastJoinThreshold", "-1")
     .config("spark.sql.session.timeZone", "UTC")
     .config("spark.sql.ansi.enabled", "true")
     .config("spark.ui.enabled", "false"))
@@ -91,13 +95,16 @@ if master.startswith("spark://"):
         .config("spark.driver.host", socket.gethostname())
         .config("spark.driver.bindAddress", "0.0.0.0"))
 spark = builder.getOrCreate()
-spark.sparkContext.setLogLevel("WARN")
 t_ready = time.monotonic()
 try:
     prior = spark.read.parquet(prior_path).select("order_id", "product_id", "reordered")
     orders = spark.read.parquet(orders_path).select("order_id", "user_id")
     up = prior.join(orders, "order_id").groupBy("user_id", "product_id").agg(
         F.count("*").alias("purchase_count"), F.sum(F.col("reordered").cast("long")).alias("reorder_sum"))
+    plan_txt = up._jdf.queryExecution().sparkPlan().toString()
+    join_op = next((op for op in ("SortMergeJoin", "ShuffledHashJoin", "BroadcastHashJoin") if op in plan_txt), "DistributedJoin")
+    print(f"STAGE {join_op} ({cfg['shuffle_partitions']} shuffle partitions)", flush=True)
+    print("PLAN " + json.dumps(plan_txt[:1500]), flush=True)
     # Consume every aggregate: counting groups alone lets Catalyst prune sums.
     row = up.agg(F.count("*").alias("groups"), F.sum("purchase_count").alias("purchases"),
         F.sum("reorder_sum").alias("reorders"),
@@ -172,6 +179,8 @@ class _EngineState:
     driver_rss_mib: float | None = None
     executor_rss_mib: float | None = None
     exit_code: int | None = None
+    last_stage: str | None = None
+    physical_plan: str | None = None
     summary: str | None = None
     result: dict[str, int] | None = None
     logs: deque[str] = field(default_factory=lambda: deque(maxlen=40))
@@ -273,8 +282,16 @@ class EngineBenchmarkRunner:
         for line in process.stdout:
             line = line.rstrip()
             with self._lock:
-                engine.logs.append(line)
-                if line.startswith("TIMING "):
+                if line.startswith("STAGE "):
+                    engine.last_stage = line[6:].strip() or None
+                elif line.startswith("PLAN "):
+                    try:
+                        parsed_plan = json.loads(line[5:])
+                        if isinstance(parsed_plan, str) and parsed_plan.strip():
+                            engine.physical_plan = parsed_plan.strip()
+                    except ValueError:
+                        pass
+                elif line.startswith("TIMING "):
                     try:
                         timing = json.loads(line[7:])
                         if isinstance(timing, dict):
@@ -290,6 +307,8 @@ class EngineBenchmarkRunner:
                             engine.result = result
                     except ValueError:
                         engine.logs.append("Invalid aggregate reconciliation result")
+                elif line.strip():
+                    engine.logs.append(line)
 
     def _run(self) -> None:
         try:
@@ -342,11 +361,12 @@ class EngineBenchmarkRunner:
                         elapsed = time.monotonic() - started
                         with self._lock:
                             engine.current_rss_mib = total
-                            engine.peak_rss_mib = max(engine.peak_rss_mib or 0.0, total)
                             engine.elapsed_seconds = elapsed
-                            if name == "spark":
-                                engine.driver_rss_mib = resident
-                                engine.executor_rss_mib = worker_rss
+                            if total >= (engine.peak_rss_mib or 0.0):
+                                engine.peak_rss_mib = total
+                                if name == "spark":
+                                    engine.driver_rss_mib = resident
+                                    engine.executor_rss_mib = worker_rss
                         if total > self._config.memory_limit_mib:
                             raise RuntimeError(f"Sampled RSS exceeded {self._config.memory_limit_mib} MiB budget")
                         if elapsed > self._config.timeout_seconds:

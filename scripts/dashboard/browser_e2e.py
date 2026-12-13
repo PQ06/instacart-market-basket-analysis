@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run real Chromium Playwright checks against the FastAPI-served Control Room."""
+"""Run real Chromium Playwright checks against the FastAPI-served 4-Tab Control Room."""
 
 from __future__ import annotations
 
@@ -44,33 +44,45 @@ def run() -> dict[str, Any]:
         page.on("pageerror", lambda error: page_errors.append(str(error)))
         page.goto(UI_URL, wait_until="networkidle", timeout=30_000)
 
-        expect(page.get_by_role("heading", name="Instacart Big-Data Demo Console")).to_be_visible()
-        expect(page.get_by_role("tab", name="A · Batch efficiency")).to_have_attribute("aria-selected", "true")
+        # Tab 1: Compute & Plans
+        expect(page.get_by_role("heading", name="Instacart Big-Data Control Room")).to_be_visible()
+        expect(page.get_by_role("tab", name="1 · Compute & Plans")).to_have_attribute("aria-selected", "true")
         expect(page.locator("#health-pill")).to_have_text("API Online", timeout=15_000)
         expect(page.locator("#pipeline-flow-box .pipe-step").first).to_be_visible(timeout=15_000)
         expect(page.locator("#catalyst-table-wrap table")).to_be_visible(timeout=15_000)
         expect(page.locator("#spark-stages-wrap")).to_be_visible(timeout=15_000)
         expect(page.locator("#pandas-vs-spark-box")).to_contain_text("Pandas", timeout=10_000)
         expect(page.locator("#btn-live-bench")).to_be_visible(timeout=10_000)
-        expect(page.locator("#lakehouse-status-box")).to_be_visible(timeout=10_000)
-        expect(page.locator("#btn-lakehouse-maintain")).to_be_visible(timeout=10_000)
+        page.locator("#catalyst-plan-drawer summary").click()
+        expect(page.locator("#catalyst-plans-box")).to_be_visible(timeout=10_000)
+        page.locator("#catalyst-plan-drawer summary").click()
 
-        page.get_by_role("tab", name="B · Streaming resilience").click()
-        expect(page.get_by_role("heading", name="1 · Send a known workload")).to_be_visible()
+        # Tab 2: Stream & Recovery
+        page.get_by_role("tab", name="2 · Stream & Recovery").click()
+        expect(page.get_by_role("heading", name="Live record conservation")).to_be_visible()
         page.locator("#btn-stream-refresh").click()
         page.wait_for_timeout(500)
+        expect(page.locator("#reconciliation-box")).to_be_visible(timeout=10_000)
         expect(page.locator("#kafka-lag-strip")).to_be_visible(timeout=10_000)
         expect(page.locator("#btn-stress-wave")).to_be_visible(timeout=10_000)
         expect(page.locator("#btn-checkpoint-recovery")).to_be_visible(timeout=10_000)
         expect(page.locator("#recovery-box")).to_be_visible(timeout=10_000)
-        expect(page.get_by_role("heading", name="Workers and running applications")).to_be_visible()
 
-        page.get_by_role("tab", name="C · Serving freshness").click()
-        expect(page.get_by_role("heading", name="1 · Load a serving baseline")).to_be_visible()
+        # Tab 3: Lakehouse ACID
+        page.get_by_role("tab", name="3 · Lakehouse ACID").click()
+        expect(page.get_by_role("heading", name="Iceberg snapshot inventory")).to_be_visible()
+        expect(page.locator("#btn-lakehouse-maintain")).to_be_visible(timeout=10_000)
+        expect(page.locator("#lakehouse-status-box")).to_be_visible(timeout=10_000)
+        expect(page.locator("#lakehouse-lineage-box")).to_be_visible(timeout=10_000)
+
+        # Tab 4: Lambda Serving
+        page.get_by_role("tab", name="4 · Lambda Serving").click()
+        expect(page.get_by_role("heading", name="Serving & freshness cockpit")).to_be_visible()
         expect(page.locator("#serving-speed-strip")).to_contain_text("Source reads + ranking", timeout=15_000)
         expect(page.locator("#shopper-id-input")).to_be_visible(timeout=10_000)
         expect(page.locator("#btn-cold-user")).to_be_visible(timeout=10_000)
         expect(page.locator("#btn-target-rush")).to_be_visible(timeout=10_000)
+        expect(page.locator("#btn-serving-probe")).to_be_visible(timeout=10_000)
         expect(page.locator("#hybrid-recs-list .rec-item").first).to_be_visible(timeout=15_000)
         expect(page.locator("#freshness-comparison")).to_be_visible(timeout=15_000)
         page.locator("#hybrid-recs-list .rec-item").first.click()
@@ -89,9 +101,10 @@ def run() -> dict[str, Any]:
         "chromium_version": chromium_version,
         "url": UI_URL,
         "tabs_verified": [
-            "A · Batch efficiency",
-            "B · Streaming resilience",
-            "C · Serving freshness",
+            "1 · Compute & Plans",
+            "2 · Stream & Recovery",
+            "3 · Lakehouse ACID",
+            "4 · Lambda Serving",
         ],
         "sample_users_found": len(catalog["sample_user_ids"]),
         "total_indexed_users": catalog.get("total_indexed_users", 0),

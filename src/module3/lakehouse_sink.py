@@ -1,4 +1,4 @@
-"""Bounded Kafka-to-Iceberg Lakehouse sink, ACID cancellation merge, and small-file compaction."""
+"""Incremental Kafka order-line state with durable cancellations and Iceberg maintenance."""
 
 from __future__ import annotations
 
@@ -9,32 +9,31 @@ import uuid
 
 from ..common.runtime import REPOSITORY_ROOT, config_section, positive_int, read_yaml_mapping
 from ..common.spark import (
-    ICEBERG_CATALOG,
-    ICEBERG_NAMESPACE,
     iceberg_table_name,
     read_iceberg_snapshots,
+    stage_parquet,
 )
 from .config import Config
-from .parse import parse_json_records
+from .kafka_utils import kafka_offset_bounds
 
 
 def load_iceberg_streaming_settings() -> dict[str, Any]:
     """Read Lakehouse live-events table and compaction settings from config/pipeline.yaml."""
     root_cfg = read_yaml_mapping(REPOSITORY_ROOT / "config" / "pipeline.yaml")
     iceberg_cfg = config_section(root_cfg, "storage", "iceberg")
-    catalog = str(iceberg_cfg.get("catalog") or ICEBERG_CATALOG)
-    namespace = str(iceberg_cfg.get("namespace") or ICEBERG_NAMESPACE)
-    table_name = str(iceberg_cfg.get("live_events_table") or "live_events")
+    catalog = str(iceberg_cfg["catalog"])
+    namespace = str(iceberg_cfg["namespace"])
+    table_name = str(iceberg_cfg["live_events_table"])
     return {
         "catalog": catalog,
         "namespace": namespace,
         "table_name": table_name,
         "table_fqn": iceberg_table_name(table_name, namespace=namespace, catalog=catalog),
         "compact_min_input_files": positive_int(
-            iceberg_cfg.get("compact_min_input_files", 2), "storage.iceberg.compact_min_input_files"
+            iceberg_cfg["compact_min_input_files"], "storage.iceberg.compact_min_input_files"
         ),
         "snapshot_retain_last": positive_int(
-            iceberg_cfg.get("snapshot_retain_last", 5), "storage.iceberg.snapshot_retain_last"
+            iceberg_cfg["snapshot_retain_last"], "storage.iceberg.snapshot_retain_last"
         ),
     }
 
@@ -59,8 +58,70 @@ def ensure_live_events_table(spark: Any, table_fqn: str) -> None:
         )
         USING iceberg
         PARTITIONED BY (days(event_ts))
+        TBLPROPERTIES ('instacart.live_semantics' = 'terminal-order-line')
         """
     )
+
+    semantics = spark.sql(f"SHOW TBLPROPERTIES {table_fqn} ('instacart.live_semantics')").collect()
+    if not semantics or semantics[0][1] != "terminal-order-line":
+        raise ValueError("Live table has an outdated state contract; run iceberg-reset before starting a new live session")
+
+
+def reset_live_events(spark: Any) -> dict[str, Any]:
+    """Reset only derived live state and its offsets, leaving historical tables intact."""
+    target = load_iceberg_streaming_settings()["table_fqn"]
+    spark.sql(f"DROP TABLE IF EXISTS {target} PURGE")
+    ensure_live_events_table(spark, target)
+    return {"table": target, "status": "reset"}
+
+
+def merge_live_events(spark: Any, target: str, events: Any) -> None:
+    """Converge to one row per order/product; cancellation is terminal.
+
+    Keep the cancellation row as a tombstone so late or replayed purchases
+    cannot resurrect a cancelled line. Active purchases have event_type=purchase.
+    """
+    from pyspark.sql import Window, functions as F
+
+    order = Window.partitionBy("order_id", "product_id").orderBy(
+        (F.col("event_type") == "cancel").desc(), F.col("event_time_epoch_ms").desc(), F.col("event_id"),
+    )
+    latest = stage_parquet(
+        events.withColumn("_row", F.row_number().over(order)).where("_row = 1").drop("_row"),
+        "live_lines",
+    )
+    view = f"_live_lines_{uuid.uuid4().hex[:8]}"
+    latest.createOrReplaceTempView(view)
+    try:
+        spark.sql(f"""
+            MERGE INTO {target} t USING {view} s
+            ON t.order_id = s.order_id AND t.product_id = s.product_id
+            WHEN MATCHED AND (
+                (t.event_type = 'purchase' AND s.event_type = 'cancel') OR
+                (t.event_type = s.event_type AND (
+                    s.event_time_epoch_ms > t.event_time_epoch_ms OR
+                    (s.event_time_epoch_ms = t.event_time_epoch_ms AND s.event_id < t.event_id)
+                ))
+            ) THEN UPDATE SET *
+            WHEN NOT MATCHED THEN INSERT *
+        """)
+    finally:
+        spark.catalog.dropTempView(view)
+
+
+def incremental_start_offsets(
+    prior: dict[str, int], begin: dict[str, int], end: dict[str, int], *, fail_on_data_loss: bool,
+) -> dict[str, int]:
+    """Validate retained offsets and initialize new or empty partitions explicitly."""
+    if set(prior).difference(end):
+        raise ValueError("Kafka partition inventory changed; reset owned live state with the source")
+    result = {}
+    for part, lower in begin.items():
+        offset = prior.get(part, lower)
+        if offset > end[part] or (offset < lower and fail_on_data_loss):
+            raise ValueError(f"Stored Kafka offset {part}:{offset} is outside retained broker bounds; reset live state after recreating its topic")
+        result[part] = max(offset, lower)
+    return result
 
 
 def _snapshot_metrics(snapshots: list[dict[str, Any]]) -> tuple[int, int]:
@@ -81,8 +142,13 @@ def _read_stored_next_offsets(spark: Any, target: str, topic: str) -> dict[str, 
     raw_val = str(rows[0][1] or "").strip()
     if not raw_val or "does not have property" in raw_val.lower():
         return {}
-    topic_map = json.loads(raw_val).get(topic)
-    return {str(k): int(v) for k, v in topic_map.items()} if isinstance(topic_map, dict) else {}
+    stored = json.loads(raw_val)
+    if not isinstance(stored, dict) or set(stored) != {topic} or not isinstance(stored[topic], dict):
+        raise ValueError("Live table offsets belong to a different or invalid source; reset owned live state")
+    offsets = {str(k): int(v) for k, v in stored[topic].items()}
+    if any(not part.isdigit() or offset < 0 for part, offset in offsets.items()):
+        raise ValueError("Live table contains invalid Kafka offsets")
+    return offsets
 
 
 def _write_stored_next_offsets(spark: Any, target: str, topic: str, next_offsets: dict[str, int]) -> None:
@@ -100,26 +166,43 @@ def sync_kafka_to_iceberg(
     ending_offsets: str = "latest",
     table_fqn: str | None = None,
 ) -> dict[str, Any]:
-    """Read bounded Kafka events incrementally, idempotently insert purchases, and ACID-delete cancellations."""
+    """Read a fenced Kafka interval and merge terminal order-line state idempotently."""
     from pyspark.sql import functions as F
+
+    from .parse import parse_json_records
 
     settings = load_iceberg_streaming_settings()
     target = table_fqn or settings["table_fqn"]
     ensure_live_events_table(spark, target)
+    before_snaps = read_iceberg_snapshots(spark, target, limit=1)
+    before_snapshot_id = int(before_snaps[0]["snapshot_id"]) if before_snaps else None
 
     prior_offsets = _read_stored_next_offsets(spark, target, config.topic) if starting_offsets is None else {}
-    effective_starting_offsets = (
-        starting_offsets
-        if starting_offsets is not None
-        else (json.dumps({config.topic: prior_offsets}, separators=(",", ":"), sort_keys=True) if prior_offsets else "earliest")
-    )
+    begin, broker_end = kafka_offset_bounds(config.bootstrap_servers, config.topic)
+    if starting_offsets is None:
+        start = incremental_start_offsets(prior_offsets, begin, broker_end, fail_on_data_loss=config.fail_on_data_loss)
+        effective_starting_offsets = json.dumps({config.topic: start})
+    elif starting_offsets == "earliest":
+        start = begin
+        effective_starting_offsets = json.dumps({config.topic: start})
+    else:
+        start = {str(part): int(offset) for part, offset in json.loads(starting_offsets)[config.topic].items()}
+        if set(start) != set(broker_end):
+            raise ValueError("Explicit starting offsets must include every Kafka partition")
+        effective_starting_offsets = starting_offsets
+    final_offsets = broker_end if ending_offsets == "latest" else json.loads(ending_offsets)[config.topic]
+    if set(final_offsets) != set(broker_end) or any(
+        not start[part] <= int(offset) <= broker_end[part] for part, offset in final_offsets.items()
+    ):
+        raise ValueError("Ending offsets must fence every partition within current broker bounds")
+    effective_ending_offsets = json.dumps({config.topic: final_offsets})
 
     raw = (
         spark.read.format("kafka")
         .option("kafka.bootstrap.servers", config.bootstrap_servers)
         .option("subscribe", config.topic)
         .option("startingOffsets", effective_starting_offsets)
-        .option("endingOffsets", ending_offsets)
+        .option("endingOffsets", effective_ending_offsets)
         .option("failOnDataLoss", str(config.fail_on_data_loss).lower())
         .load()
         .select(
@@ -131,14 +214,8 @@ def sync_kafka_to_iceberg(
     )
     purchase_count = 0
     cancel_count = 0
-    updated_offsets = dict(prior_offsets)
     try:
-        offset_rows = (
-            raw.groupBy("partition")
-            .agg(F.max("offset").alias("max_offset"), F.count("*").alias("cnt"))
-            .collect()
-        )
-        total_kafka_rows = sum(int(r["cnt"]) for r in offset_rows)
+        total_kafka_rows = raw.count()
         if total_kafka_rows > 0:
             parsed = parse_json_records(raw.select("json_str")).cache()
             try:
@@ -155,56 +232,44 @@ def sync_kafka_to_iceberg(
                     F.col("event_time").cast("timestamp").alias("event_ts"),
                 )
 
-                purchases = valid.where(F.col("event_type") == "purchase").dropDuplicates(["event_id"]).coalesce(1)
-                purchase_count = int(purchases.count())
-                if purchase_count > 0:
-                    view_name = f"_iceberg_sync_purchases_{uuid.uuid4().hex[:8]}"
-                    purchases.createOrReplaceTempView(view_name)
-                    try:
-                        spark.sql(
-                            f"""
-                            MERGE INTO {target} t
-                            USING {view_name} s
-                            ON t.event_id = s.event_id
-                            WHEN NOT MATCHED THEN INSERT *
-                            """
-                        )
-                    finally:
-                        spark.catalog.dropTempView(view_name)
-
-                cancels = (
-                    valid.where(F.col("event_type") == "cancel")
-                    .select("order_id", "product_id")
-                    .distinct()
-                    .coalesce(1)
-                )
-                cancel_count = int(cancels.count())
-                if cancel_count > 0:
-                    cancel_view = f"_iceberg_sync_cancels_{uuid.uuid4().hex[:8]}"
-                    cancels.createOrReplaceTempView(cancel_view)
-                    try:
-                        spark.sql(
-                            f"""
-                            MERGE INTO {target} t
-                            USING {cancel_view} c
-                            ON t.order_id = c.order_id AND t.product_id = c.product_id
-                            WHEN MATCHED THEN DELETE
-                            """
-                        )
-                    finally:
-                        spark.catalog.dropTempView(cancel_view)
+                actions = valid.dropDuplicates(["event_id"])
+                counts = {row.event_type: int(row["count"]) for row in actions.groupBy("event_type").count().collect()}
+                purchase_count = counts.get("purchase", 0)
+                cancel_count = counts.get("cancel", 0)
+                if counts:
+                    merge_live_events(spark, target, actions)
             finally:
                 parsed.unpersist(blocking=False)
 
-            for r in offset_rows:
-                updated_offsets[str(int(r["partition"]))] = int(r["max_offset"]) + 1
-            if starting_offsets is None:
-                _write_stored_next_offsets(spark, target, config.topic, updated_offsets)
+        updated_offsets = {str(part): int(offset) for part, offset in final_offsets.items()}
+        if starting_offsets is None and updated_offsets != prior_offsets:
+            _write_stored_next_offsets(spark, target, config.topic, updated_offsets)
     finally:
         raw.unpersist(blocking=False)
 
     snapshots = read_iceberg_snapshots(spark, target, limit=10)
     total_records, total_files = _snapshot_metrics(snapshots)
+    after_snapshot_id = int(snapshots[0]["snapshot_id"]) if snapshots else None
+
+    def _event_type_counts(snap_id: int | None) -> dict[str, int]:
+        counts_map = {"purchase": 0, "cancel": 0}
+        if snap_id is None:
+            return counts_map
+        rows = spark.sql(
+            f"SELECT event_type, COUNT(*) AS cnt FROM {target} VERSION AS OF {snap_id} GROUP BY event_type"
+        ).collect()
+        for row in rows:
+            key = str(row["event_type"] or "")
+            if key:
+                counts_map[key] = int(row["cnt"] or 0)
+        return counts_map
+
+    before_counts = _event_type_counts(before_snapshot_id)
+    after_counts = (
+        dict(before_counts)
+        if before_snapshot_id == after_snapshot_id
+        else _event_type_counts(after_snapshot_id)
+    )
     return {
         "table": target,
         "incremental": starting_offsets is None,
@@ -215,6 +280,12 @@ def sync_kafka_to_iceberg(
         "cancellations_applied": cancel_count,
         "table_records": total_records,
         "table_data_files": total_files,
+        "time_travel_diff": {
+            "before_snapshot_id": before_snapshot_id,
+            "after_snapshot_id": after_snapshot_id,
+            "before_counts": before_counts,
+            "after_counts": after_counts,
+        },
         "snapshots": snapshots,
     }
 

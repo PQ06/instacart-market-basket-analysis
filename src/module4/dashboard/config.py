@@ -33,10 +33,13 @@ class ApiConfig:
     spark_master_ui_url: str | None = None
     webhdfs_url: str | None = None
     stream_container_name: str | None = None
+    hdfs_failover_container: str | None = None
 
     def __post_init__(self) -> None:
         if self.stream_container_name is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.stream_container_name):
             raise ValueError("MODULE4D_STREAM_CONTAINER must be an explicit Docker container name")
+        if self.hdfs_failover_container is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", self.hdfs_failover_container):
+            raise ValueError("MODULE4D_HDFS_FAILOVER_CONTAINER must be an explicit Docker container name")
         if not isinstance(self.mongodb_uri, str) or not self.mongodb_uri.strip():
             raise ValueError("MODULE4D_MONGODB_URI must be explicitly configured")
         if not isinstance(self.mongo_database, str) or not _DATABASE_PATTERN.fullmatch(
@@ -113,4 +116,5 @@ class ApiConfig:
             spark_master_ui_url=spark_master_ui,
             webhdfs_url=webhdfs_url,
             stream_container_name=os.environ.get("MODULE4D_STREAM_CONTAINER"),
+            hdfs_failover_container=(os.environ.get("MODULE4D_HDFS_FAILOVER_CONTAINER") or "").strip() or None,
         )

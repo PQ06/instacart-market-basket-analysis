@@ -6,8 +6,11 @@ import os
 from pathlib import Path
 
 from ..common.runtime import (
+    REPOSITORY_ROOT,
+    config_section,
     env_report_metadata,
     new_run_id,
+    read_yaml_mapping,
     redact_sensitive_text,
     safe_error_text,
     save_redacted_json,
@@ -31,6 +34,9 @@ def main(argv=None):
     parser.add_argument("--root", default=None)
     parser.add_argument("--master", default=None)
     parser.add_argument("--shuffle-partitions", type=int, default=None)
+    parser.add_argument("--executor-memory", default=None)
+    parser.add_argument("--executor-cores", type=int, default=None)
+    parser.add_argument("--total-cores", type=int, default=None)
     parser.add_argument("--output", type=Path, default=Path("results/module2"))
     parser.add_argument("--run-id", help="Stable caller-supplied publication identity for a run-scoped retry")
     parser.add_argument("--min-support", type=int, default=None)
@@ -39,14 +45,17 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     if args.min_support is None:
-        from ..common.runtime import REPOSITORY_ROOT, config_section, read_yaml_mapping
-
         args.min_support = int(
             config_section(read_yaml_mapping(REPOSITORY_ROOT / "config" / "pipeline.yaml"), "analytics")["min_support"]
         )
     require(args.min_support >= 1, "min-support must be positive")
-    config_options = {"root": args.root, "master": args.master, "shuffle_partitions": args.shuffle_partitions}
-    config = Config.environment(**{name: value for name, value in config_options.items() if value is not None})
+    arg_values = vars(args)
+    config_options = {
+        key: arg_values[key]
+        for key in ("root", "master", "shuffle_partitions", "executor_memory", "executor_cores", "total_cores")
+        if arg_values[key] is not None
+    }
+    config = Config.from_pipeline_config(**config_options)
     run_id = args.run_id or new_run_id()
     try:
         validate_run_id(run_id, "run_id")

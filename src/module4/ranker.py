@@ -234,85 +234,73 @@ def _assemble_stage1_features(
     user_priors,
     precomputed_als_top=None,
 ):
-    from pyspark import StorageLevel
     from pyspark.sql import Window
     from pyspark.sql import functions as F
 
-    owned_caches = []
-    try:
-        history_feats = stage_parquet(
-            _compute_user_history_features(history_prior, users, cfg.half_life_orders),
-            "ranker_history_feats",
-        )
-        owned_caches.append(history_feats)
+    history_feats = stage_parquet(
+        _compute_user_history_features(history_prior, users, cfg.half_life_orders),
+        "ranker_history_feats",
+    )
 
-        user_win = Window.partitionBy("user_id")
-        hist_win = Window.partitionBy("user_id").orderBy(F.desc("f_reorder_recency"), F.asc("product_id"))
-        hist_cands = (
-            history_feats.withColumn("_hrank", F.row_number().over(hist_win))
-            .where(F.col("_hrank") <= cfg.history_candidate_k)
-            .select("user_id", "product_id")
-        )
+    user_win = Window.partitionBy("user_id")
+    hist_win = Window.partitionBy("user_id").orderBy(F.desc("f_reorder_recency"), F.asc("product_id"))
+    hist_cands = (
+        history_feats.withColumn("_hrank", F.row_number().over(hist_win))
+        .where(F.col("_hrank") <= cfg.history_candidate_k)
+        .select("user_id", "product_id")
+    )
 
-        als_k = max(cfg.als_candidate_k, 1)
-        if precomputed_als_top is not None:
-            als_top = precomputed_als_top.where(F.col("als_rank") <= als_k).persist(StorageLevel.MEMORY_AND_DISK)
-        else:
-            als_top = recommend_top_k(als_model, users, als_k)
-        try:
-            als_feats = stage_parquet(
-                als_top.withColumn("_min_s", F.min("als_score").over(user_win))
-                .withColumn("_max_s", F.max("als_score").over(user_win))
-                .select(
-                    "user_id",
-                    "product_id",
-                    F.when(
-                        F.col("_max_s") > F.col("_min_s"),
-                        (F.col("als_score") - F.col("_min_s")) / (F.col("_max_s") - F.col("_min_s") + F.lit(1e-12)),
-                    )
-                    .otherwise(F.lit(0.5))
-                    .cast("double")
-                    .alias("f_als_norm"),
-                ),
-                "ranker_als_feats",
+    als_k = max(cfg.als_candidate_k, 1)
+    if precomputed_als_top is not None:
+        als_top = precomputed_als_top.where(F.col("als_rank") <= als_k)
+    else:
+        als_top = recommend_top_k(als_model, users, als_k)
+    als_feats = stage_parquet(
+        als_top.withColumn("_min_s", F.min("als_score").over(user_win))
+        .withColumn("_max_s", F.max("als_score").over(user_win))
+        .select(
+            "user_id",
+            "product_id",
+            F.when(
+                F.col("_max_s") > F.col("_min_s"),
+                (F.col("als_score") - F.col("_min_s")) / (F.col("_max_s") - F.col("_min_s") + F.lit(1e-12)),
             )
-            owned_caches.append(als_feats)
-        finally:
-            als_top.unpersist(blocking=False)
+            .otherwise(F.lit(0.5))
+            .cast("double")
+            .alias("f_als_norm"),
+        ),
+        "ranker_als_feats",
+    )
 
-        graph_feats = stage_parquet(_compute_graph_candidates(history_feats, graph_edges, cfg), "ranker_graph_feats")
-        owned_caches.append(graph_feats)
+    graph_feats = stage_parquet(_compute_graph_candidates(history_feats, graph_edges, cfg), "ranker_graph_feats")
 
-        backfill = users.select("user_id").distinct().crossJoin(
-            F.broadcast(popular_products.select("product_id").limit(evaluation_k))
-        )
-        candidates = (
-            hist_cands.unionByName(als_feats.select("user_id", "product_id"))
-            .unionByName(graph_feats.select("user_id", "product_id"))
-            .unionByName(backfill)
-            .distinct()
-        )
-        item_priors = _compute_item_priors(history_prior)
-        pr_feats = _normalize_pagerank(graph_metrics)
+    backfill = users.select("user_id").distinct().crossJoin(
+        F.broadcast(popular_products.select("product_id").limit(evaluation_k))
+    )
+    candidates = (
+        hist_cands.unionByName(als_feats.select("user_id", "product_id"))
+        .unionByName(graph_feats.select("user_id", "product_id"))
+        .unionByName(backfill)
+        .distinct()
+    )
+    item_priors = _compute_item_priors(history_prior)
+    pr_feats = _normalize_pagerank(graph_metrics)
 
-        featured = (
-            candidates.join(history_feats, ["user_id", "product_id"], "left")
-            .join(als_feats, ["user_id", "product_id"], "left")
-            .join(graph_feats, ["user_id", "product_id"], "left")
-            .join(F.broadcast(item_priors), "product_id", "left")
-            .join(F.broadcast(user_priors), "user_id", "left")
-        )
-        if pr_feats is not None:
-            featured = featured.join(F.broadcast(pr_feats), "product_id", "left")
-        else:
-            featured = featured.withColumn("f_graph_pagerank", F.lit(0.0))
+    featured = (
+        candidates.join(history_feats, ["user_id", "product_id"], "left")
+        .join(als_feats, ["user_id", "product_id"], "left")
+        .join(graph_feats, ["user_id", "product_id"], "left")
+        .join(F.broadcast(item_priors), "product_id", "left")
+        .join(F.broadcast(user_priors), "user_id", "left")
+    )
+    if pr_feats is not None:
+        featured = featured.join(F.broadcast(pr_feats), "product_id", "left")
+    else:
+        featured = featured.withColumn("f_graph_pagerank", F.lit(0.0))
 
-        fill_map = {col_name: 0.0 for col_name in UNIFIED_FEATURE_COLS}
-        raw_result = featured.fillna(fill_map).select("user_id", "product_id", *UNIFIED_FEATURE_COLS)
-        return stage_parquet(raw_result, "ranker_stage1_features")
-    finally:
-        for frame in reversed(owned_caches):
-            frame.unpersist(blocking=False)
+    fill_map = {col_name: 0.0 for col_name in UNIFIED_FEATURE_COLS}
+    raw_result = featured.fillna(fill_map).select("user_id", "product_id", *UNIFIED_FEATURE_COLS)
+    return stage_parquet(raw_result, "ranker_stage1_features")
 
 
 def _score_with_attributions(scored_frame, score_expr, model_tag: str, top_k: int):
@@ -384,13 +372,11 @@ def fit_and_score_unified_ranker(
     started = time.perf_counter()
     cfg = ranker_config or RankerConfig.from_pipeline_yaml()
     owned_caches = []
-    final_scored = None
-    retain_final = False
     spark.sparkContext.setJobGroup("module4.ranker", "Module 4 vectorized two-stage MLlib ranker", True)
     try:
+        print(f"[RANKER] Building chronological signals; classifier cohort cap={cfg.max_train_users}", flush=True)
         # Step 1: Fit holdout ALS + fast Co-purchase Edges strictly on sampled prior holdout
         hold_interactions = stage_parquet(build_prior_interactions(split["training"]), "ranker_hold_interactions")
-        owned_caches.append(hold_interactions)
         hold_als_model = fit_model(
             hold_interactions, selected_als, config.seed, config.als_blocks, validate_interactions=False
         )
@@ -398,7 +384,6 @@ def fit_and_score_unified_ranker(
             _sample_users(split["validation_truth"], cfg.max_train_users, config.seed),
             "ranker_train_users",
         )
-        owned_caches.append(train_users)
 
         hold_pop = popularity_products(hold_interactions, 2 * evaluation_k).persist(StorageLevel.MEMORY_AND_DISK)
         owned_caches.append(hold_pop)
@@ -408,7 +393,6 @@ def fit_and_score_unified_ranker(
             build_edges(split["training"], min_edge_weight=config.graph_min_edge_weight),
             "ranker_hold_edges",
         )
-        owned_caches.append(hold_edges)
         hold_graph_metrics = None
         if hold_edges.limit(1).count():
             hold_vertices = build_vertices(split["training"], tables["products"])
@@ -419,11 +403,10 @@ def fit_and_score_unified_ranker(
                     config.graph_reset_probability,
                     config.graph_max_iter,
                     deduplicate_edges=False,
-                    edge_partitions=config.shuffle_partitions,
+                    edge_partitions=config.graph_partitions,
                 ).withColumnRenamed("id", "product_id"),
                 "ranker_hold_graph_metrics",
             )
-            owned_caches.append(hold_graph_metrics)
 
         hold_user_priors = _compute_user_behavior_priors(split["training"])
         hold_features = _assemble_stage1_features(
@@ -437,7 +420,6 @@ def fit_and_score_unified_ranker(
             evaluation_k=evaluation_k,
             user_priors=hold_user_priors,
         )
-        owned_caches.append(hold_features)
 
         hold_truth_pairs = (
             split["validation_truth"]
@@ -451,7 +433,6 @@ def fit_and_score_unified_ranker(
             .fillna({"label": 0.0})
         )
         hold_dataset = stage_parquet(hold_raw, "ranker_hold_dataset")
-        owned_caches.append(hold_dataset)
 
         counts_row = hold_dataset.agg(
             F.count("*").alias("total_rows"),
@@ -468,6 +449,7 @@ def fit_and_score_unified_ranker(
                 f"Unified ranker requires at least 2 positive and 2 negative holdout candidates (got pos={pos_rows}, neg={neg_rows})"
             )
 
+        print(f"[RANKER] Holdout candidates={total_rows}; positives={pos_rows}; negatives={neg_rows}", flush=True)
         # Step 2: Fit vectorized Spark MLlib StandardScaler + LogisticRegression on holdout dataset
         model_tag = "unified_logreg"
         assembler = VectorAssembler(inputCols=list(UNIFIED_FEATURE_COLS), outputCol="_raw_features")
@@ -518,10 +500,7 @@ def fit_and_score_unified_ranker(
             col: round(w / weight_sum, 6) for col, w in zip(UNIFIED_FEATURE_COLS, abs_weights)
         }
 
-        for factors in (hold_als_model.userFactors, hold_als_model.itemFactors):
-            if factors is not None:
-                factors.unpersist(blocking=False)
-
+        print(f"[RANKER] Classifier fitted; validation_auc={holdout_auc:.6f}; constructing full inference features", flush=True)
         # Step 3: Build identical Stage-1 + 10-feature vector across ALL prior users and infer cleanly
         full_edges = graph_edges
         if full_edges is None:
@@ -529,7 +508,6 @@ def fit_and_score_unified_ranker(
                 build_edges(full_prior, min_edge_weight=config.graph_min_edge_weight),
                 "ranker_full_edges",
             )
-            owned_caches.append(full_edges)
         full_graph_metrics = graph_metrics
         if full_graph_metrics is None and full_edges.limit(1).count():
             full_vertices = build_vertices(full_prior, tables["products"])
@@ -540,11 +518,10 @@ def fit_and_score_unified_ranker(
                     config.graph_reset_probability,
                     config.graph_max_iter,
                     deduplicate_edges=False,
-                    edge_partitions=config.shuffle_partitions,
+                    edge_partitions=config.graph_partitions,
                 ).withColumnRenamed("id", "product_id"),
                 "ranker_full_graph_metrics",
             )
-            owned_caches.append(full_graph_metrics)
 
         if full_interactions is None:
             full_interactions = build_prior_interactions(full_prior).persist(StorageLevel.MEMORY_AND_DISK)
@@ -569,13 +546,12 @@ def fit_and_score_unified_ranker(
             user_priors=store_priors,
             precomputed_als_top=precomputed_als_top,
         )
-        owned_caches.append(full_features)
 
         scored_df = fitted_pipeline.transform(full_features)
         score_expr = vector_to_array(F.col("probability")).getItem(1)
 
+        print("[RANKER] Scoring and materializing full-population Top-K", flush=True)
         final_scored = _score_with_attributions(scored_df, score_expr, model_tag, evaluation_k)
-        retain_final = True
         return {
             "recommendations": final_scored,
             "summary": {
@@ -605,5 +581,3 @@ def fit_and_score_unified_ranker(
         clear_job_group(spark.sparkContext)
         for frame in reversed(owned_caches):
             frame.unpersist(blocking=False)
-        if not retain_final and final_scored is not None:
-            final_scored.unpersist(blocking=False)

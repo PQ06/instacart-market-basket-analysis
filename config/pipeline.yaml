@@ -1,6 +1,6 @@
 # 1. Dataset Synthesis & Ingestion Knobs
 synthesis:
-  scenario: "deterministic"        # default, mobile-fast, desktop-browse, uniform, deterministic
+  scenario: "deterministic"        # default or deterministic
   scatter_weeks: 4                 # 1, 4, 13, 26, 52
   seed: 42
   time_mode: "hash"                # uniform or hash
@@ -10,13 +10,14 @@ synthesis:
   read_batch_rows: 65536           # bound source fact reads during synthesis
   max_open_fact_writers: 32        # bound temporary partition writers
   delta_sampler:
-    kind: "exponential"            # exponential or uniform
+    kind: "exponential"            # exponential
     mean_s: 30.0
     lo_s: 5.0
     hi_s: 120.0
 
 # 1b. Lakehouse Storage (Apache Iceberg ACID on HDFS) & Batch Analytics Knobs
 storage:
+  hdfs_replication: 2              # Single source of truth for Spark/Iceberg HDFS client writes & live-up setrep
   iceberg:
     catalog: "lakehouse"
     namespace: "instacart"
@@ -31,14 +32,9 @@ analytics:
 # 1c. Canonical Unified Execution Profile (Full 206,209-User Dataset)
 profiles:
   full:
-    scatter_weeks: 4
-    min_support: 100
-    pilot_users: 5000
-    graph_min_edge_weight: 2
     shuffle_partitions: 24
-    als_blocks: 16
-    executor_memory: "2304m"
-    driver_memory: "1536m"
+    executor_memory: "1536m"
+    driver_memory: "1280m"
     executor_cores: 2
     total_cores: 4
 
@@ -52,7 +48,6 @@ models:
     strength_col: "strength_log"   # strength_raw or strength_log
     recommendation_k: 20
     als_blocks: 16
-    shuffle_partitions: 24
     pilot_users: 5000
     max_trials: 1                  # 1 for explicit params above; >1 for grid search
   reorder:
@@ -67,6 +62,7 @@ models:
     graph_anchor_items: 8
     graph_neighbors_per_item: 10
   graph:
+    partitions: 96
     min_edge_weight: 2
     reset_probability: 0.15
     max_iter: 10
@@ -84,6 +80,8 @@ models:
 
 # 3. Streaming & Replay Knobs
 streaming:
+  weight_short: 0.7
+  weight_long: 0.3
   trigger_interval: "10 seconds"
   watermark: "10 minutes"
   window_short: "30 minutes"
@@ -100,6 +98,7 @@ streaming:
   spark_total_cores: 2             # 2 executors x 1 core x 768m across BOTH workers; leaves 2c free for Workspace 1
   spark_executor_cores: 1
   spark_executor_memory: "768m"
+  spark_driver_memory: "1024m"
   live:
     window_short: "30 seconds"
     window_long: "120 seconds"
@@ -125,6 +124,10 @@ timeouts:
 
 # 5. Host Capacity Reserve
 resources:
+  spark_ui_retention:
+    ui.retainedJobs: 50
+    ui.retainedStages: 100
+    sql.ui.retainedExecutions: 50
   capacity_reserve:
     cpu_cores: 4
     memory_gib: 8
@@ -136,6 +139,10 @@ execution:
 
 # 7. Demo / Control Room (truthful shared-cluster contract)
 dashboard:
+  startup:
+    warmup_events: 120
+    timeout_seconds: 90
+    poll_interval_seconds: 1
   recovery:
     probe_events: 20
     buffered_events: 500
@@ -146,7 +153,7 @@ dashboard:
     target_events: 12000
     rate_ev_s: 2000
     chunk_size: 500
-    observation_seconds: 50
+    observation_seconds: 90
     poll_interval_seconds: 1.5
   serving:
     rush_events: 1000
@@ -159,7 +166,7 @@ dashboard:
     stream_pause_timeout_seconds: 30
     spark_driver_memory: "512m"
     spark_executor_memory: "640m"
-    spark_executor_cores: 1
+    spark_executor_cores: 2
     spark_total_cores: 2
     shuffle_partitions: 24
   demo_control_plane:
@@ -171,7 +178,10 @@ dashboard:
     actions:
       stream_trigger:
         label: "Kafka scenario trigger (producer)"
-        class: "read_only"
+        class: "stream_mutation"
+      stress_wave:
+        label: "Streaming stress observation"
+        class: "stream_mutation"
       benchmark_engines:
         label: "Engine comparison rerun (Spark + Pandas)"
         class: "cluster_exclusive"
@@ -180,4 +190,7 @@ dashboard:
         class: "cluster_exclusive"
       lakehouse_maintain:
         label: "Iceberg sync/compaction"
+        class: "cluster_exclusive"
+      hdfs_failover:
+        label: "HDFS DataNode failover drill"
         class: "cluster_exclusive"

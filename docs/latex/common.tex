@@ -4,5 +4,8 @@
 \definecolor{teal}{HTML}{087E8B}
 \definecolor{orange}{HTML}{BD591C}
 \tikzset{box/.style={draw=navy!55,fill=navy!3,align=center,inner sep=7pt,minimum height=1.1cm},flow/.style={->,thick,draw=teal}}
+\tikzset{live/.style={box,draw=teal!75,fill=teal!6},state/.style={box,draw=orange!70,fill=orange!6}}
+\newcommand{\diagrammaxheight}{\textheight}
+\newcommand{\diagram}[1]{\begingroup\sffamily\hyphenpenalty=10000\exhyphenpenalty=10000\sbox0{\input{latex/figures/#1.tex}}\ifdim\wd0>\linewidth\sbox0{\resizebox{\linewidth}{!}{\usebox0}}\fi\ifdim\dimexpr\ht0+\dp0\relax>\diagrammaxheight\sbox0{\resizebox{!}{\diagrammaxheight}{\usebox0}}\fi\usebox0\endgroup}
 \usepackage{booktabs}
-\usepackage{microtype}
+\usepackage{array}

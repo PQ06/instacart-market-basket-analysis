@@ -1,9 +1,20 @@
 \input{latex/common.tex}
+\usepackage[T5,T1]{fontenc}
+\definecolor{HUSTRed}{HTML}{B91C1C}
+\usepackage{longtable}
 \usepackage{float}
-\floatplacement{figure}{H}
-\setlength{\emergencystretch}{3em}
+\usepackage{placeins}
+\usepackage[font=small,labelfont=bf,skip=6pt]{caption}
+\usepackage{titlesec}
+\titleformat*{\section}{\Large\bfseries\color{navy}}
+\titleformat*{\subsection}{\large\bfseries\color{navy}}
+\titleformat*{\subsubsection}{\normalsize\bfseries\color{navy}}
+\floatplacement{figure}{htbp}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.7}
+\linespread{1.08}
 \setlength{\parindent}{0pt}
-\setlength{\parskip}{0.45em}
-\raggedbottom
-\let\originaltableofcontents\tableofcontents
-\renewcommand{\tableofcontents}{\clearpage\originaltableofcontents\clearpage}
+\setlength{\parskip}{0.45em plus 0.2em minus 0.1em}
+\renewcommand{\maketitle}{}
+\newcommand{\calloutbox}[2]{\par\vspace{0.5em}\noindent\fcolorbox{teal!55}{navy!3}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textbf{\color{navy}#1}\par\vspace{0.25em}#2}}\par\vspace{0.5em}}

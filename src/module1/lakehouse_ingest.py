@@ -74,8 +74,11 @@ def commit_landing_to_iceberg(
         .withColumn("synthetic_day", F.dayofmonth(parsed_date).cast("int"))
     )
     (
-        events.writeTo(events_fqn)
+        events.repartition("synthetic_year", "synthetic_month", "synthetic_day")
+        .sortWithinPartitions("synthetic_year", "synthetic_month", "synthetic_day")
+        .writeTo(events_fqn)
         .using("iceberg")
+        .option("fanout-enabled", "false")
         .partitionedBy("synthetic_year", "synthetic_month", "synthetic_day")
         .createOrReplace()
     )
