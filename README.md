@@ -42,7 +42,7 @@ The four tabs form a linear systems argument:
 
 - **1 · Compute & Plans:** compare equivalent join, date-filter, and cache execution plans alongside output parity before discussing time, shuffle, and input bytes. The full scan shows selectivity context; it answers a broader query. The live Pandas vs. Spark test compares sampled total RSS budgets, and a stopped Pandas run cannot establish cross-engine output equality.
 - **2 · Stream & Recovery:** send dirty/late input or matched purchase/cancel pairs; follow Kafka acknowledgement, committed offset progress, conservation accounting, and RocksDB state eviction. Use stress and checkpoint recovery to inspect backlog drain, state eviction, and replay continuity. Interval deltas can include concurrent traffic; a drained offset frontier does not imply finalized event-time windows.
-- **3 · Lakehouse ACID:** merge incremental Kafka purchases and terminal cancellations into Apache Iceberg, verify `VERSION AS OF` snapshot diffs, inspect snapshot lineage and Kafka offset bookmarks, and compact small Parquet files via `rewrite_data_files`.
+- **3 · Lakehouse ACID:** merge incremental Kafka purchases and terminal cancellations into Apache Iceberg, verify `VERSION AS OF` snapshot diffs, inspect snapshot lineage and Kafka offset bookmarks, compact small Parquet files via `rewrite_data_files`, and run the live HDFS `RF=2` DataNode failover drill.
 - **4 · Lambda Serving:** keep the user and batch/graph versions fixed, run a 30-request concurrent MongoDB `IXSCAN` explain probe, or send a global demand surge and compare the newer finalized trend view. Request time is measured by the API; the demand-update timer starts after Kafka acknowledgement. Unseen users receive global trends until a later batch supplies personal history.
 
 ### 2. Fast Synthetic Fixture UI (~30s, isolated MongoDB + API)
@@ -61,15 +61,16 @@ bash scripts/k8s/minikube_demo.sh --mode fixture
 
 ## 4-Tab Web Control Room Runbook
 
-1. **`A · Batch efficiency`**
-   - Inspects recorded batch/join/Iceberg/executor-scaling telemetry (wall time, bytes read, shuffle, spill, GC, task skew) and live WebHDFS Iceberg snapshots (`Sync & Compact Iceberg` runs `terminal order-line MERGE → rewrite_data_files + expire_snapshots` explicitly on demand).
-   - Optional sequential **Spark vs. Pandas** benchmark runs both engines on the same join/aggregation under the configured sampled RSS budget (`2048 MiB`), reporting Spark driver + whole-worker RSS alongside single-process Pandas RSS.
-2. **`B · Streaming resilience`**
-   - **600-base-record data-quality wave** (plus 60 duplicate copies) and **400-record purchase/cancel wave** (199 matched pairs, one progress marker, one invalid action): checks schema validation, DLQ routing (`instacart.events.dlq`), deduplication and signed cancellation. Temporal scenarios require an initialized watermark; cancellation pairs must be accepted before their zero contribution is interpreted.
-   - **Overload and catch-up (`12,000` base records at a planned `2,000` base records/s, plus `240` duplicate copies)**: reports confirmed Kafka ACKs (including partial failures), actual wire rate, per-partition backlog and state removals separately. Drained offsets do not establish state eviction or sustained processing capacity.
-   - **Docker checkpoint recovery check**: seeds unique IDs, stops the explicitly owned `instacart-stream-live` container, queues replayed IDs + new events, and verifies query-ID continuity, partition fences, and duplicate suppression after restart (disabled on read-only/Kubernetes deployments).
-3. **`C · Serving freshness`**
-   - Loads a published warm user or **Cold User (`999999999`)** (`cold_user_trend_only`), triggers a `+1,000` target-product rush, waits for watermark finalization, and displays the live before/after Top-K rank diff with stacked `alpha | beta | gamma` score contributions plus supporting GraphFrames product context.
+1. **`1 · Compute & Plans`**
+   - Compares recorded Spark SQL physical plans (join, date-filter, cache) with SHA-256 output parity alongside an optional sequential **Spark vs. Pandas** equal-memory (`2048 MiB` sampled RSS) benchmark reporting Spark driver + worker RSS against single-process Pandas RSS.
+2. **`2 · Stream & Recovery`**
+   - **600-base-record data-quality wave** (plus 60 duplicates) and **400-record purchase/cancel wave** (199 matched pairs, one progress marker, one invalid action): verifies schema validation, DLQ routing (`instacart.events.dlq`), deduplication, and signed cancellation.
+   - **Stress wave (`12,000` base records at `2,000` ev/s + `240` duplicates):** reports Kafka ACKs, wire rate, per-partition lag drain, and RocksDB state eviction.
+   - **Docker checkpoint recovery drill:** seeds unique IDs, stops `instacart-stream-live`, queues replayed IDs + new events, and verifies query-ID continuity, partition fences, and duplicate suppression after restart (disabled on read-only/Kubernetes deployments).
+3. **`3 · Lakehouse ACID`**
+   - Inspects live WebHDFS Iceberg snapshots, runs bounded `Sync & compact` (`terminal order-line MERGE → VERSION AS OF diff → rewrite_data_files`), and executes the **HDFS `RF=2` DataNode failover drill** (stops `datanode-2`, proves SHA-256 identical Iceberg Parquet reads from surviving `datanode`, then revives `datanode-2` to `2/2` with `0` under-replicated blocks).
+4. **`4 · Lambda Serving`**
+   - Loads a published warm user or **Unseen User (`999999999`)**, runs a 30-request concurrent MongoDB `IXSCAN` explain probe, triggers a `+1,000` target-product demand surge under frozen batch models, and displays the live before/after Top-K rank diff (`alpha | beta | gamma`) plus supporting GraphFrames product context.
 
 ## Streaming & Lakehouse Contracts
 

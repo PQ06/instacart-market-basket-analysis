@@ -2,7 +2,7 @@ name: instacart
 
 # Module 1 transport layer (local dev)
 #   Kafka   : single-node KRaft broker -> topic instacart-purchase-events
-#   HDFS    : single-node (NameNode + DataNode) -> /instacart layout
+#   HDFS    : single-host (NameNode + 2 DataNodes, dfs.replication=2) -> /instacart layout
 services:
   kafka:
     image: apache/kafka:3.7.0
