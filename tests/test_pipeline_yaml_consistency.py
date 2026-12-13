@@ -6,6 +6,7 @@ import pytest
 
 from src.common.runtime import REPOSITORY_ROOT, config_section, read_yaml_mapping
 from src.module1.config import SyntheticConfig
+from src.module2.config import Config as Module2Config
 from src.module3.config import Config as Module3Config
 from src.module4.als import ALSParams
 from src.module4.config import Config as Module4Config
@@ -25,6 +26,12 @@ def test_modules_load_single_source_of_truth_from_pipeline_yaml():
     assert synth.scatter_window_weeks == int(synth_yaml["scatter_weeks"])
     assert synth.seed == int(synth_yaml["seed"])
     assert synth.limit_users is None
+
+    m2 = Module2Config.from_pipeline_config()
+    assert m2.shuffle_partitions == int(full_profile["shuffle_partitions"])
+    assert m2.executor_memory == str(full_profile["executor_memory"])
+    assert m2.executor_cores == int(full_profile["executor_cores"])
+    assert m2.total_cores == int(full_profile["total_cores"])
 
     m3 = Module3Config.from_pipeline_config()
     assert m3.window_short == stream_yaml["window_short"]

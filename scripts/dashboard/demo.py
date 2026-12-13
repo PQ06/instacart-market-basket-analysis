@@ -291,13 +291,10 @@ def _warm_live_stream(port: int, settings: dict[str, object]) -> None:
 def start_live_demo(*, rebuild: bool = False) -> None:
     """Start the complete live Docker Compose stack on the unified full 206,209-user dataset."""
     pipeline = _load_live_profile()
-    profile = pipeline["profiles"]["full"]
     streaming_cfg = pipeline["streaming"]
     startup = pipeline["dashboard"]["startup"]
     live_stream = streaming_cfg["live"]
     scatter_weeks = int(pipeline["synthesis"]["scatter_weeks"])
-    min_support = int(pipeline["analytics"]["min_support"])
-    shuffle_parts = int(profile["shuffle_partitions"])
     kafka_partitions = int(streaming_cfg["kafka_partitions"])
     run_id = "live"
     port = 18000
@@ -357,7 +354,6 @@ def start_live_demo(*, rebuild: bool = False) -> None:
                 [
                     "docker", "compose", "run", "--rm", "module2", "all",
                     "--run-id", run_id, "--output", "results/module2",
-                    "--min-support", str(min_support), "--shuffle-partitions", str(shuffle_parts),
                 ]
             )
             run(

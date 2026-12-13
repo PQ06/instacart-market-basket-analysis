@@ -29,6 +29,7 @@ services:
       KAFKA_LOG_RETENTION_BYTES: "2147483648"
       KAFKA_LOG_SEGMENT_MS: "3600000"
       KAFKA_LOG_CLEANUP_POLICY: "delete"
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx512m"
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-broker-api-versions.sh", "--bootstrap-server", "localhost:9092"]
       interval: 5s
@@ -49,6 +50,7 @@ services:
       HDFS_CONF_dfs_webhdfs_enabled: "true"
       HDFS_CONF_dfs_namenode_webhdfs_allowed_hosts: "*"
       HADOOP_OPTIONAL_TOOLS: hadoop-azure
+      HADOOP_HEAPSIZE_MAX: "512m"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9870/"]
       interval: 10s
@@ -67,6 +69,7 @@ services:
       HDFS_CONF_dfs_replication: "1"
       HDFS_CONF_dfs_datanode_webhdfs_enabled: "true"
       SERVICE_PRECONDITION: "namenode:9870"
+      HADOOP_HEAPSIZE_MAX: "512m"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9864/"]
       interval: 10s
@@ -85,6 +88,7 @@ services:
     entrypoint: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
     environment:
       SPARK_MASTER_HOST: spark-master
+      SPARK_DAEMON_MEMORY: "384m"
     ports:
       - "127.0.0.1:8080:8080"
     volumes:
@@ -109,6 +113,8 @@ services:
     image: instacart-spark:3.5.5
     hostname: spark-worker
     entrypoint: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2", "--memory", "3584m", "spark://spark-master:7077"]
+    environment:
+      SPARK_DAEMON_MEMORY: "384m"
     volumes:
       - .:/workspace
       - stream_checkpoint_data:/run/checkpoints
@@ -129,6 +135,8 @@ services:
     image: instacart-spark:3.5.5
     hostname: spark-worker-2
     entrypoint: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "--cores", "2", "--memory", "3584m", "spark://spark-master:7077"]
+    environment:
+      SPARK_DAEMON_MEMORY: "384m"
     volumes:
       - .:/workspace
       - stream_checkpoint_data:/run/checkpoints

@@ -1,6 +1,6 @@
 # 1. Dataset Synthesis & Ingestion Knobs
 synthesis:
-  scenario: "deterministic"        # default, mobile-fast, desktop-browse, uniform, deterministic
+  scenario: "deterministic"        # default or deterministic
   scatter_weeks: 4                 # 1, 4, 13, 26, 52
   seed: 42
   time_mode: "hash"                # uniform or hash
@@ -10,7 +10,7 @@ synthesis:
   read_batch_rows: 65536           # bound source fact reads during synthesis
   max_open_fact_writers: 32        # bound temporary partition writers
   delta_sampler:
-    kind: "exponential"            # exponential or uniform
+    kind: "exponential"            # exponential
     mean_s: 30.0
     lo_s: 5.0
     hi_s: 120.0

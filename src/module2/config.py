@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-from ..common.runtime import positive_int
+from ..common.runtime import REPOSITORY_ROOT, config_section, positive_int, read_yaml_mapping
 from ..common.spark import ICEBERG_CATALOG, ICEBERG_NAMESPACE, iceberg_table_name
 
 TABLES = {
@@ -25,12 +25,12 @@ class Config:
 
     root: str = "hdfs://namenode:8020/instacart"
     master: str = "local[2]"
-    shuffle_partitions: int = 8
+    shuffle_partitions: int = 24
     repetitions: int = 3
     warmups: int = 1
-    executor_memory: str = "1g"
+    executor_memory: str = "1536m"
     executor_cores: int = 2
-    total_cores: int = 2
+    total_cores: int = 4
     catalog: str = ICEBERG_CATALOG
     namespace: str = ICEBERG_NAMESPACE
 
@@ -57,6 +57,20 @@ class Config:
     def features(self) -> str:
         """Return the Iceberg feature table FQN consumed by downstream stages."""
         return iceberg_table_name("user_features", namespace=self.namespace, catalog=self.catalog)
+
+    @classmethod
+    def from_pipeline_config(cls, path: Path | None = None, **overrides) -> "Config":
+        """Load Module 2 Spark execution defaults from config/pipeline.yaml."""
+        yaml_path = path if path is not None else REPOSITORY_ROOT / "config" / "pipeline.yaml"
+        profile = config_section(read_yaml_mapping(yaml_path), "profiles", "full")
+        values: dict[str, object] = {
+            "shuffle_partitions": int(profile["shuffle_partitions"]),
+            "executor_memory": str(profile["executor_memory"]),
+            "executor_cores": int(profile["executor_cores"]),
+            "total_cores": int(profile["total_cores"]),
+        }
+        values.update(overrides)
+        return cls.environment(**values)
 
     @classmethod
     def environment(cls, **overrides) -> "Config":

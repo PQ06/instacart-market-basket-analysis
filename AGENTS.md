@@ -18,6 +18,8 @@
 - **Data Engineering over ML Tuning**: Prioritize distributed ingestion, dirty/late/duplicate streaming watermarks, scalable feature engineering, and leakage-free chronological splits over offline ML hyperparameter optimization.
 - **Unified Full-Scale Pipeline**: Target the unified `206,209`-user / `33.8M`-row architecture without driver-side full-table `.collect()` bottlenecks or arbitrary micro-subsets.
 - **HDFS Parquet Staging Instead of `.rdd` `DISK_ONLY`**: Never persist wide Spark DataFrames with `.rdd` `DISK_ONLY`. Break long Catalyst lineages across stages with `stage_parquet()`, keep narrow shared intermediates bounded in `MEMORY_AND_DISK` with explicit `.unpersist()`, and repartition (`edge_partitions`) before GraphFrames PageRank.
+- **Bound JVM Backend RDDs (`algorithm_stage`)**: SQL `.unpersist()` does not release internal MLlib/GraphX RDDs (`getPersistentRDDs()`). Wrap `ALS.fit` and `GraphFrames.pageRank` in `algorithm_stage()` after materializing outputs via `stage_parquet()`/`load_model()`, and bound Spark UI retention via `resources.spark_ui_retention`.
+- **Single YAML Owner per Knob**: Trace every `config/pipeline.yaml` key end-to-end across `src/*/config.py`, `scripts/`, and CLIs so each parameter has one canonical owner without profile duplicates or hardcoded module defaults.
 - **Preflight Before HDFS / Docker Staging**: Validate all 6 cleaned `.parquet` footers and synthesized `events.parquet` before slow HDFS uploads or container orchestration.
 - **Clean-Slate State Hygiene**: Purge stale HDFS staging/checkpoints, local results, and leftover Docker volumes/containers whenever data schemas or pipeline logic change.
 
@@ -30,6 +32,7 @@
 
 ## 6. Repo Test & Docs Discipline
 - During batched edits run `ruff check .` plus targeted affected tests; run full `pytest -q` before pushing.
+- **Verify Live Temporal & Resource Parity**: Tests for streaming scenarios must assert `event_time` against live `config/pipeline.yaml` watermarks (`streaming.live.watermark`), and OOM diagnostics must inspect `spark.driver.actualMaxHeapBytes` and backend RDD counts before tuning memory knobs.
 - Keep [README.md](file:///D:/Code/BigData/Project/README.md) and `docs/` pruned and aligned with current code (`unified_logreg`, `profiles.full`, `streaming.live`, standalone Spark on K8s).
 
 ## 7. Remote Codespace Execution

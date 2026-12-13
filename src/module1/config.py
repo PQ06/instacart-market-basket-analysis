@@ -1,7 +1,7 @@
 """SyntheticConfig — the knobs that fully describe one generated feed.
 
 The generator reads exactly one object, so a scenario is reproducible and
-documentable. See docs/docker.md#syntheticconfig-and-scenarios.
+documentable. See README.md for the canonical configuration contract.
 """
 from __future__ import annotations
 
