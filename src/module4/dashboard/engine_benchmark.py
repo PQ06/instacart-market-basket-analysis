@@ -280,7 +280,6 @@ class EngineBenchmarkRunner:
         for line in process.stdout:
             line = line.rstrip()
             with self._lock:
-                engine.logs.append(line)
                 if line.startswith("STAGE "):
                     engine.last_stage = line[6:].strip() or None
                 elif line.startswith("TIMING "):
@@ -299,6 +298,8 @@ class EngineBenchmarkRunner:
                             engine.result = result
                     except ValueError:
                         engine.logs.append("Invalid aggregate reconciliation result")
+                elif line.strip():
+                    engine.logs.append(line)
 
     def _run(self) -> None:
         try:

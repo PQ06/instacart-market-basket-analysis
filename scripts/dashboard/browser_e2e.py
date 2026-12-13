@@ -53,7 +53,6 @@ def run() -> dict[str, Any]:
         expect(page.locator("#pandas-vs-spark-box")).to_contain_text("Pandas", timeout=10_000)
         expect(page.locator("#btn-live-bench")).to_be_visible(timeout=10_000)
         expect(page.locator("#lakehouse-status-box")).to_be_visible(timeout=10_000)
-        expect(page.locator("#btn-lakehouse-maintain")).to_be_visible(timeout=10_000)
 
         page.get_by_role("tab", name="B · Streaming resilience").click()
         expect(page.get_by_role("heading", name="1 · Send a known workload")).to_be_visible()
@@ -63,6 +62,7 @@ def run() -> dict[str, Any]:
         expect(page.locator("#btn-stress-wave")).to_be_visible(timeout=10_000)
         expect(page.locator("#btn-checkpoint-recovery")).to_be_visible(timeout=10_000)
         expect(page.locator("#recovery-box")).to_be_visible(timeout=10_000)
+        expect(page.locator("#btn-lakehouse-maintain")).to_be_visible(timeout=10_000)
         expect(page.locator("#dlq-inspector-box")).to_be_visible(timeout=10_000)
 
         page.get_by_role("tab", name="C · Serving freshness").click()

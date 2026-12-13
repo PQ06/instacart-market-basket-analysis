@@ -117,12 +117,11 @@
           <article class="panel">
             <div class="panel-head">
               <div>
-                <h2>Live lakehouse metadata</h2>
-                <p class="muted">Current Iceberg snapshots; sync Kafka order lines and compact small files.</p>
+                <h2>Iceberg lakehouse tables</h2>
+                <p class="muted">ACID snapshot inventory on HDFS (batch tables + live stream table).</p>
               </div>
               <div class="controls-inline">
                 <button type="button" id="btn-lakehouse-refresh" class="btn btn-secondary btn-sm">Refresh snapshots</button>
-                <button type="button" id="btn-lakehouse-maintain" class="btn btn-warn btn-sm">Sync &amp; compact</button>
               </div>
             </div>
             <div id="lakehouse-status-box" class="proof-box scrollable">Loading Iceberg table snapshots…</div>
@@ -227,6 +226,19 @@
         </article>
       </div>
 
+      <article class="panel" style="margin-bottom:1rem">
+        <div class="panel-head">
+          <div>
+            <h2>4 · Persist to Iceberg &amp; compact small files</h2>
+            <p class="muted">Sync live Kafka purchases/cancellations into <code>lakehouse.instacart.live_events</code> as ACID tombstones and compact small Parquet files.</p>
+          </div>
+          <div class="controls-inline">
+            <button type="button" id="btn-lakehouse-maintain" class="btn btn-warn btn-sm">Sync &amp; compact</button>
+          </div>
+        </div>
+        <div id="lakehouse-sync-box" class="proof-box">Ready to sync live Kafka order lines and compact Iceberg data files.</div>
+      </article>
+
       <details class="evidence-details" style="margin-bottom:1rem">
         <summary>Cluster &amp; storage internals · Spark workers, Kafka offsets &amp; MongoDB collections</summary>
         <div class="two-col" style="margin-top:0.75rem">
@@ -305,7 +317,7 @@
           <button type="button" disabled id="btn-target-rush" class="btn btn-primary btn-sm">Send targeted events</button>
           <span id="rush-countdown-bar" role="status" class="small-note muted" style="margin:0;">Sends +1,000 Kafka events and compares before/after ranks once the next window finalizes.</span>
         </div>
-        <div id="freshness-comparison" class="freshness-comparison" aria-live="polite"></div>
+        <div id="freshness-comparison" class="freshness-comparison hidden" aria-live="polite"></div>
         <div id="serving-speed-strip" class="speed-strip proof-box">Measuring the API's source reads and final ranking…</div>
       </article>
 

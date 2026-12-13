@@ -441,12 +441,15 @@
           <div class="replay-bar"><div id="bench-sp-fill" class="replay-fill spark"></div></div>
           <div id="bench-sp-stage" class="replay-stage"></div>
         </div>
-        <div class="bench-logs-grid">
-          <div id="bench-log-pd" class="crash-log"></div>
-          <div id="bench-log-sp" class="crash-log"></div>
-        </div>
-        <p id="bench-result-check" class="muted small-note"></p>
-        <p id="bench-stream-control" class="muted small-note"></p>
+        <div id="bench-verdict-grid" class="verdict-grid"></div>
+        <p id="bench-result-check" class="muted small-note" style="margin-top:0.55rem;"></p>
+        <details class="evidence-details">
+          <summary>Raw execution logs (Pandas &amp; Spark)</summary>
+          <div class="bench-logs-grid">
+            <div id="bench-log-pd" class="crash-log"></div>
+            <div id="bench-log-sp" class="crash-log"></div>
+          </div>
+        </details>
       `;
     }
 
@@ -457,13 +460,28 @@
     $("bench-sp-fill").style.width = `${spPct.toFixed(1)}%`;
     const spGroups = sp.result?.groups != null ? `${fmtNum(sp.result.groups)} groups` : "";
     $("bench-sp-stage").textContent = [sp.summary || sp.logs?.[sp.logs.length - 1] || "Waiting", sp.last_stage ? `Plan: ${sp.last_stage}` : "", spGroups].filter(Boolean).join(" · ");
-    $("bench-result-check").textContent = data.results_reconciled === true
+
+    const vGrid = $("bench-verdict-grid");
+    if (vGrid) {
+      const cards = [];
+      if (pd.status === "crashed") {
+        cards.push(`<div class="verdict-card warn"><span>Pandas bottleneck</span><strong>${esc(pd.last_stage || "in-memory load")} · Peak ${fmtNum(pd.peak_rss_mib, 0)} MiB</strong></div>`);
+      }
+      if (sp.status === "completed") {
+        cards.push(`<div class="verdict-card ok"><span>Spark execution</span><strong>${esc(sp.last_stage || "Distributed join")} · ${spGroups || "verified"}</strong></div>`);
+      }
+      vGrid.innerHTML = cards.join("");
+    }
+
+    const reconMsg = data.results_reconciled === true
       ? "All 6 aggregate checks match across both engines."
       : data.results_reconciled === false
         ? "Aggregate checks differ — invalid for timing comparison."
-        : "Aggregate reconciliation awaits both engines finishing.";
-    $("bench-stream-control").textContent = data.lifecycle_error
-      || `Stream container: ${data.stream_control}.`;
+        : (pd.status === "crashed" && sp.status === "completed" && sp.result
+          ? `Pandas exceeded the ${fmtNum(lim)} MiB cap; Spark completed all 6 aggregate checks (${fmtNum(sp.result.groups)} groups, ${fmtNum(sp.result.purchases)} purchases).`
+          : (data.running ? "Running engines sequentially under equal memory caps…" : ""));
+    const streamMsg = data.lifecycle_error || `Stream container: ${data.stream_control}.`;
+    $("bench-result-check").textContent = [reconMsg, streamMsg].filter(Boolean).join(" ");
 
     const syncLog = (el, text) => {
       if (el.textContent === text) return;
@@ -988,6 +1006,7 @@
     controls.forEach((el) => { el.disabled = true; });
     const beforeRank = before.items.find((item) => item.product_id === productId)?.rank;
     const describe = (data) => `<strong>${esc(data.model_version || "No batch model")}</strong><span>Trend window: ${data.trend_window_end ? esc(new Date(data.trend_window_end).toLocaleTimeString()) : "unavailable"}</span><span>Target rank: ${fmtNum(data.items.find((item) => item.product_id === productId)?.rank)}</span>`;
+    comparison.classList.remove("hidden");
     comparison.innerHTML = `<div class="comparison-card"><span class="eyebrow">Before</span>${describe(before)}</div><div class="comparison-card"><span class="eyebrow">After</span><strong>Waiting for a newer trend window</strong></div>`;
     try {
       const receipt = await apiRequest("/api/v1/stream/trigger", {
@@ -1300,14 +1319,21 @@
       box.innerHTML = `<table>
         <thead><tr><th>Iceberg Table</th><th>Records</th><th>Data Files</th><th>Latest Ops</th></tr></thead>
         <tbody>${rows}</tbody>
-      </table>${mLine}`;
+      </table>`;
+      const syncBox = $("lakehouse-sync-box");
+      if (syncBox) {
+        syncBox.innerHTML = mLine || "Ready to sync live Kafka purchases/cancellations into Iceberg and compact small files.";
+      }
     } catch (err) {
       box.innerHTML = `<span class="muted">Lakehouse inspect error: ${esc(err.message)}</span>`;
     }
   }
 
   async function triggerLakehouseMaintain() {
-    const box = $("lakehouse-status-box");
+    const btn = $("btn-lakehouse-maintain");
+    if (btn?.disabled) return;
+    if (btn) { btn.disabled = true; btn.textContent = "Syncing & compacting…"; }
+    const box = $("lakehouse-sync-box") || $("lakehouse-status-box");
     try {
       await apiRequest("/api/v1/lakehouse/maintain", { method: "POST" });
       await refreshLakehouseStatus();
@@ -1328,6 +1354,7 @@
       }
     } catch (err) {
       if (box) box.innerHTML = `<span class="muted">${esc(err.message)}</span>`;
+      if (btn) { btn.disabled = false; btn.textContent = "Sync & compact"; }
     }
   }
 
