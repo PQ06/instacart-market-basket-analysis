@@ -163,9 +163,9 @@ dashboard:
     timeout_seconds: 180
     sample_interval_seconds: 0.25
     stream_pause_timeout_seconds: 30
-    spark_driver_memory: "512m"
+    spark_driver_memory: "384m"
     spark_executor_memory: "640m"
-    spark_executor_cores: 1
+    spark_executor_cores: 2
     spark_total_cores: 2
     shuffle_partitions: 24
   demo_control_plane:

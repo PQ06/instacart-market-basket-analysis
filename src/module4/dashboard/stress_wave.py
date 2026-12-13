@@ -148,7 +148,7 @@ class StressWaveRunner:
             raise RuntimeError("Kafka consumer offsets are unavailable")
         return {str(partition): int(offset) for partition, offset in offsets.items()}
 
-    def _load_seed_rows(self, count: int) -> list[tuple[int, int, int, int, int, bool]]:
+    def _load_seed_rows(self, count: int) -> list[tuple[int, int, int, int, bool]]:
         feed_path = self._app_root / "data" / "synthesized" / "latest" / "events.parquet"
         if feed_path.is_file():
             import pyarrow.parquet as pq
@@ -157,14 +157,13 @@ class StressWaveRunner:
             rg = random.randrange(max(1, pf.num_row_groups))
             table = pf.read_row_group(
                 rg,
-                columns=["user_id", "order_id", "product_id", "aisle_id", "department_id", "reordered"],
+                columns=["user_id", "product_id", "aisle_id", "department_id", "reordered"],
             )
             rows = table.slice(0, min(count, table.num_rows)).to_pylist()
             if rows:
                 return [
                     (
                         int(r["user_id"]),
-                        int(r["order_id"]),
                         int(r["product_id"]),
                         max(1, int(r["aisle_id"])),
                         max(1, int(r["department_id"])),
