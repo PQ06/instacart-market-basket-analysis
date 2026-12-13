@@ -1,8 +1,0 @@
-\begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
-\node[box,text width=5.8cm] (s1) at (0,0.95) {Overload: 12,000 base + 240 dup\\(incl. 60 poison) @ 2,000/s};
-\node[live,text width=5.8cm] (s2) at (6.9,0.95) {Observe independently:\\Kafka lag drain $\neq$ RocksDB evictions};
-\node[box,text width=5.8cm] (r1) at (0,-0.95) {Recovery: 20 seed $\to$ stop worker\\$\to$ queue 20 replay + 500 new};
-\node[state,text width=5.8cm] (r2) at (6.9,-0.95) {Same query ID survives restart\\520 unique committed (20 dedup)};
-\draw[flow] (s1)--(s2);
-\draw[flow] (r1)--(r2);
-\end{tikzpicture}

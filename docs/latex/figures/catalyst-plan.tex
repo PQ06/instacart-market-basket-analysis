@@ -1,18 +1,18 @@
 \begin{tikzpicture}[font=\sffamily\footnotesize]
 \node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.8,3.6) {Sort-Merge Plan (16.12\,s, 292.2\,MB shuffle, 433\,MB spill)};
-\node[box,minimum width=2.2cm,minimum height=0.82cm] (s1) at (-0.6,2.7) {BatchScan\\(32.5M rows)};
-\node[state,minimum width=2.5cm,minimum height=0.82cm] (s2) at (2.4,2.7) {Exchange + Sort\\(Both sides)};
-\node[state,minimum width=2.6cm,minimum height=0.82cm] (s3) at (5.65,2.7) {SortMergeJoin\\403\,MB mem spill};
-\node[box,minimum width=2.3cm,minimum height=0.82cm] (s4) at (8.9,2.7) {Agg / Output\\464\,ms GC};
+\node[box,minimum width=2.3cm,minimum height=0.82cm] (s1) at (-0.6,2.7) {BatchScan\\(32.43M rows)};
+\node[state,minimum width=2.5cm,minimum height=0.82cm] (s2) at (2.45,2.7) {Exchange + Sort\\(Both sides)};
+\node[state,minimum width=2.6cm,minimum height=0.82cm] (s3) at (5.7,2.7) {SortMergeJoin\\403\,MB mem spill};
+\node[box,minimum width=2.3cm,minimum height=0.82cm] (s4) at (8.95,2.7) {Agg / Output\\464\,ms GC};
 \draw[flow,draw=orange] (s1.east)--(s2.west);
 \draw[flow,draw=orange] (s2.east)--(s3.west);
 \draw[flow,draw=orange] (s3.east)--(s4.west);
 
-\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.8,1.5) {Iceberg Pruning + Broadcast Plan (2.27\,s / 0.14\,s, 0\,B spill)};
-\node[live,minimum width=2.2cm,minimum height=0.82cm] (b1) at (-0.6,0.6) {ManifestScan\\108.6$\times$ pruned};
-\node[live,minimum width=2.5cm,minimum height=0.82cm] (b2) at (2.4,0.6) {BroadcastDim\\(49.7K SKUs)};
-\node[live,minimum width=2.6cm,minimum height=0.82cm] (b3) at (5.65,0.6) {BroadcastHashJoin\\6.1\,KB shuffle, 0\,B spill};
-\node[live,minimum width=2.3cm,minimum height=0.82cm] (b4) at (8.9,0.6) {SHA-256 Equal\\144\,ms GC};
+\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.8,1.5) {Broadcast-Hash Plan (2.27\,s, 7.10$\times$ faster, 6.1\,KB shuffle, 0\,B spill)};
+\node[live,minimum width=2.3cm,minimum height=0.82cm] (b1) at (-0.6,0.6) {BatchScan\\(32.43M rows)};
+\node[live,minimum width=2.5cm,minimum height=0.82cm] (b2) at (2.45,0.6) {BroadcastDim\\(49.7K SKUs)};
+\node[live,minimum width=2.6cm,minimum height=0.82cm] (b3) at (5.7,0.6) {BroadcastHashJoin\\6.1\,KB shuffle, 0\,B spill};
+\node[live,minimum width=2.3cm,minimum height=0.82cm] (b4) at (8.95,0.6) {SHA-256 Equal\\144\,ms GC};
 \draw[flow] (b1.east)--(b2.west);
 \draw[flow] (b2.east)--(b3.west);
 \draw[flow] (b3.east)--(b4.west);

@@ -1,0 +1,92 @@
+{
+  "classification": "FULL PUBLIC DATASET / LIVE ICEBERG 1.12.0 FULL-CLUSTER EXECUTION",
+  "cluster": {
+    "host": "4-core CPU, 15 GiB RAM, 0 B swap (Ubuntu 24.04 container host)",
+    "spark": "3.5.5",
+    "iceberg": "1.12.0",
+    "batch_executors": "2 x 2 cores x 1536m",
+    "batch_driver_memory": "1280m",
+    "shuffle_partitions": 24,
+    "scatter_weeks": 4,
+    "batch_tasks_total": 9170,
+    "batch_tasks_failed": 0,
+    "peak_ram_gib": 9.7,
+    "steady_live_ram_gib": 6.6,
+    "mongo_recs_rows": 4124180,
+    "mongo_recs_publish_seconds": 109.97,
+    "mongo_graph_rows": 49688,
+    "mongo_graph_publish_seconds": 4.57,
+    "graphx_rdds_released": 9,
+    "mllib_rdds_released": 2
+  },
+  "iceberg_benchmarks": {
+    "join": {
+      "fact_rows": 32434489,
+      "sort_merge_seconds": 16.117,
+      "sort_merge_shuffle_mb": 292.21,
+      "sort_merge_memory_spill_mb": 402.65,
+      "sort_merge_disk_spill_mb": 30.28,
+      "broadcast_seconds": 2.271,
+      "broadcast_shuffle_kb": 6.11,
+      "broadcast_spill_mb": 0.0,
+      "speedup": 7.10
+    },
+    "pruning": {
+      "full_scan_rows": 33819106,
+      "full_scan_seconds": 1.683,
+      "full_scan_mb": 141.94,
+      "full_scan_tasks": 67,
+      "selective_rows": 581017,
+      "date_filter_seconds": 0.143,
+      "date_filter_mb": 1.31,
+      "date_filter_tasks": 3,
+      "partition_filter_seconds": 0.109,
+      "partition_filter_mb": 1.31,
+      "partition_filter_tasks": 3,
+      "manifest_io_reduction": 108.6
+    },
+    "cache": {
+      "uncached_seconds": 2.158,
+      "cached_reuse_seconds": 2.095
+    },
+    "local_counterexample": {
+      "rows": 795532,
+      "sort_merge_seconds": 1.041,
+      "broadcast_seconds": 1.062
+    }
+  },
+  "ranker_evaluation": {
+    "cohort": "all_official_train_users",
+    "evaluated_users": 131209,
+    "holdout_roc_auc": 0.84638,
+    "holdout_stage1_recall": 0.53703,
+    "unified_logreg": {
+      "all_ndcg_10": 0.42200,
+      "all_recall_10": 0.34958,
+      "all_recall_20": 0.45899,
+      "all_coverage_10": 32800,
+      "reordered_ndcg_10": 0.54184,
+      "reordered_recall_20": 0.74842,
+      "reordered_coverage_10": 31776
+    },
+    "ablation_sweep_proxy_historical_popularity": [
+      {"arm": "pure_model", "weights": "1.0 / 0.0 / 0.0", "ndcg_10": 0.42200},
+      {"arm": "model_graph", "weights": "0.7 / 0.3 / 0.0", "ndcg_10": 0.41468},
+      {"arm": "balanced_default", "weights": "0.5 / 0.2 / 0.3", "ndcg_10": 0.32472},
+      {"arm": "trend_heavy", "weights": "0.2 / 0.2 / 0.6", "ndcg_10": 0.11012},
+      {"arm": "pure_trend", "weights": "0.0 / 0.0 / 1.0", "ndcg_10": 0.09788}
+    ],
+    "feature_weights": [
+      {"feature": "Recent streak (last 3)", "family": "User-item", "weight": 0.236},
+      {"feature": "Recency decay (h=5)", "family": "User-item", "weight": 0.212},
+      {"feature": "Purchase ratio", "family": "User-item", "weight": 0.186},
+      {"feature": "User reorder ratio", "family": "User prior", "weight": 0.116},
+      {"feature": "Cycle alignment", "family": "User-item", "weight": 0.066},
+      {"feature": "User avg basket size", "family": "User prior", "weight": 0.064},
+      {"feature": "Item reorder prior", "family": "Item prior", "weight": 0.041},
+      {"feature": "1-hop graph affinity", "family": "Graph", "weight": 0.032},
+      {"feature": "Normalized ALS score", "family": "Collaborative", "weight": 0.031},
+      {"feature": "Global PageRank", "family": "Graph", "weight": 0.017}
+    ]
+  }
+}

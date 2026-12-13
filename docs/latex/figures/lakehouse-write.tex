@@ -1,15 +1,15 @@
 \begin{tikzpicture}[font=\sffamily\footnotesize]
-\node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.9,3.55) {Failure Path (Heap OOM in 1,536 MiB Executors)};
-\node[state,minimum width=3.4cm,minimum height=0.82cm] (f1) at (0,2.7) {Unsorted daily rows\\(2 tasks / executor)};
-\node[state,minimum width=4.0cm,minimum height=0.82cm] (f2) at (4.5,2.7) {$\sim$30 open daily writers/task\\[-1pt]($\sim$60 \texttt{ColumnWriteStore}s)};
-\node[state,minimum width=3.6cm,minimum height=0.82cm] (f3) at (9.3,2.7) {Stage 30 Heap OOM\\\& silent backend RDD leak};
+\node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.8,3.55) {Failure Path (Heap OOM in 1,536 MiB Executors)};
+\node[state,minimum width=3.3cm,minimum height=0.86cm] (f1) at (0,2.7) {Unsorted daily rows\\(2 tasks / executor)};
+\node[state,minimum width=3.9cm,minimum height=0.86cm] (f2) at (4.7,2.7) {$\sim$30 open daily writers/task\\[-1pt]($\sim$60 columnar buffers)};
+\node[state,minimum width=3.6cm,minimum height=0.86cm] (f3) at (9.65,2.7) {Executor Heap OOM\\\& silent backend RDD leak};
 \draw[flow,draw=orange] (f1.east)--(f2.west);
 \draw[flow,draw=orange] (f2.east)--(f3.west);
 
-\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.9,1.55) {Engineered Control (Zero OOMs Across All 7 Iceberg Tables \& Iterative Stages)};
-\node[live,minimum width=3.4cm,minimum height=0.88cm] (g1) at (0,0.65) {Repartition + sort by\\[-1pt]day (\texttt{fanout-enabled=false})};
-\node[live,minimum width=4.0cm,minimum height=0.88cm] (g2) at (4.5,0.65) {1 open writer / task\\[-1pt]+ \texttt{stage\_parquet} lineage cut};
-\node[live,minimum width=3.6cm,minimum height=0.88cm] (g3) at (9.3,0.65) {7 tables in $\sim$3\,min;\\[-1pt]JVM RDDs freed explicitly};
+\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.8,1.55) {Engineered Control (Zero OOMs Across All 7 Iceberg Tables \& Iterative Stages)};
+\node[live,minimum width=3.3cm,minimum height=0.88cm] (g1) at (0,0.65) {Repartition + sort by\\[-1pt]day (\texttt{fanout-enabled=false})};
+\node[live,minimum width=3.9cm,minimum height=0.88cm] (g2) at (4.7,0.65) {1 open writer / task\\[-1pt]+ HDFS Parquet lineage cut};
+\node[live,minimum width=3.6cm,minimum height=0.88cm] (g3) at (9.65,0.65) {7 tables in $\sim$3\,min;\\[-1pt]JVM RDDs freed on exit};
 \draw[flow] (g1.east)--(g2.west);
 \draw[flow] (g2.east)--(g3.west);
 \end{tikzpicture}

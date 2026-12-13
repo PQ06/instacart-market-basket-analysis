@@ -1,6 +1,9 @@
 \input{latex/common.tex}
+\usepackage[T5,T1]{fontenc}
+\definecolor{HUSTRed}{HTML}{B91C1C}
 \usepackage{longtable}
 \usepackage{float}
+\usepackage{placeins}
 \usepackage[font=small,labelfont=bf,skip=6pt]{caption}
 \usepackage{titlesec}
 \titleformat*{\section}{\Large\bfseries\color{navy}}
@@ -13,6 +16,5 @@
 \linespread{1.08}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0.45em plus 0.2em minus 0.1em}
-\let\originaltableofcontents\tableofcontents
-\renewcommand{\tableofcontents}{\clearpage\originaltableofcontents\clearpage}
+\renewcommand{\maketitle}{}
 \newcommand{\calloutbox}[2]{\par\vspace{0.5em}\noindent\fcolorbox{teal!55}{navy!3}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textbf{\color{navy}#1}\par\vspace{0.25em}#2}}\par\vspace{0.5em}}

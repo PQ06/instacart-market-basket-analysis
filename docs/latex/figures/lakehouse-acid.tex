@@ -1,0 +1,10 @@
+\begin{tikzpicture}[>=Stealth,font=\sffamily\footnotesize]
+\node[box,text width=2.55cm,minimum height=1.55cm] (k1) at (0,0) {\textbf{Kafka topic}\\4 partitions\\purchase / cancel};
+\node[live,text width=2.85cm,minimum height=1.55cm] (m1) at (3.6,0) {\textbf{Iceberg MERGE}\\1 terminal row per\\order--product pair};
+\node[state,text width=2.85cm,minimum height=1.55cm] (s1) at (7.35,0) {\textbf{ACID snapshots}\\cancel tombstone\\+\,offset bookmark};
+\node[box,text width=2.85cm,minimum height=1.55cm] (c1) at (11.1,0) {\textbf{Maintenance}\\compact small files\\expire snapshots};
+\draw[flow] (k1)--(m1);
+\draw[flow] (m1)--(s1);
+\draw[flow] (s1)--(c1);
+\draw[->,thick,dashed,draw=orange] (s1.south) -- ++(0,-0.55) -| node[pos=0.25,below,font=\scriptsize,color=orange] {Time-travel \texttt{VERSION AS OF} diff verifies active vs.\ cancelled rows} (m1.south);
+\end{tikzpicture}

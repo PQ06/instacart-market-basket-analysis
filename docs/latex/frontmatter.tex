@@ -1,0 +1,99 @@
+\pagenumbering{alph}
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{tikzpicture}[overlay,remember picture]
+  \draw[HUSTRed,line width=2.2pt] ($(current page.north west)+(2.2cm,-1.9cm)$) rectangle ($(current page.south east)+(-2.2cm,2.1cm)$);
+  \draw[HUSTRed!55,line width=0.45pt] ($(current page.north west)+(2.32cm,-2.02cm)$) rectangle ($(current page.south east)+(-2.32cm,2.22cm)$);
+\end{tikzpicture}
+\begin{center}
+\vspace*{0.25cm}
+{\large\bfseries HANOI UNIVERSITY OF SCIENCE AND TECHNOLOGY\par}
+\vspace{3pt}
+{\large\bfseries SCHOOL OF INFORMATION AND COMMUNICATION TECHNOLOGY\par}
+\vspace{0.55cm}
+\includegraphics[width=2.9cm]{latex/figures/logoBK.png}\par
+\vspace{0.45cm}
+{\Large\bfseries COURSE PROJECT\par}
+\vspace{0.25cm}
+{\large Big Data Storage and Processing \textnormal{(IT4043E)}\par}
+\vspace{0.2cm}
+{\normalsize Group 03\par}
+\vspace{0.75cm}
+{\fontsize{18pt}{23pt}\selectfont\bfseries\color{navy}
+A Lambda Architecture for Trend-Aware Grocery Recommendation Using Apache Iceberg, Kafka, Spark, HDFS, and MongoDB\par}
+\vspace{0.35cm}
+{\normalsize\color{teal}
+Distributed Batch Processing, Event-Time Streaming, ACID Lakehouse Storage, and Coherent Serving Under Bounded Resources\par}
+\vspace{0.9cm}
+{\large\bfseries Project Team\par}
+\vspace{0.3cm}
+{\fontencoding{T5}\fontfamily{cmr}\selectfont
+\begin{tabular}{c l}
+\toprule
+\textbf{Student ID} & \textbf{Student Name} \\
+\midrule
+202400094 & Nguyễn Danh Bảo \\
+202400111 & Nguyễn Gia Minh \\
+202416739 & Trần Phong Quân \\
+202400093 & Lưu Hiếu An \\
+202400110 & Nguyễn Trung Kiên \\
+\bottomrule
+\end{tabular}
+}
+\vfill
+{\normalsize Hanoi, December 2026\par}
+\vspace*{0.35cm}
+\end{center}
+\end{titlepage}
+
+\pagenumbering{roman}
+\setcounter{page}{1}
+
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+
+A grocery recommender must reconcile two signals that evolve on different clocks and carry different operational costs: household repeat habits accumulated across months of orders, and sudden store-wide demand surges emerging over minutes. We design, implement, and verify a distributed Lambda and Apache Iceberg lakehouse system over the full Instacart dataset (33.82 million order lines across 206,209 households and 49,688 products) under strict memory ceilings on a 4-core, 15 GiB RAM host with zero swap.
+
+To bound intermediate work without sacrificing discovery, a two-stage batch pipeline narrows 10.25 billion possible user--product pairs to at most 90 candidates per user ($\le$18.56 million pairs) and fuses ten historical, collaborative (ALS), and co-purchase graph (GraphFrames PageRank) features in a standardized, L2-regularized logistic ranker. On the official 131,209-user held-out split, the fused ranker reaches $\text{NDCG@10} = 0.42200$ (+9.1\% over personal frequency at $0.38676$, $\text{ROC-AUC} = 0.84638$), while ALS matches global popularity on unseen items ($0.02645$ vs.\ $0.02623$) across 226$\times$ more products (2,264 vs.\ 10). On live Apache Iceberg 1.12.0 tables over HDFS, broadcasting small dimension tables cuts full-data join runtime from 16.12\,s to 2.27\,s (7.10$\times$ faster, reducing shuffle from 292.21\,MB to 6.11\,KB and eliminating 433\,MB of spill), while Iceberg manifest statistics prune 7-day queries from 141.94\,MB (67 tasks) to 1.31\,MB (3 tasks, 108.6$\times$ less I/O) and close the plain-Parquet date-expression gap to 1.31$\times$. Clustered sorted writes (\texttt{fanout-enabled=false}) and scope-exit release of MLlib/GraphX persistent RDDs hold full-scale execution to 9,170 tasks with zero failures and 9.7\,GiB peak host RAM.
+
+In the speed layer, Kafka and Spark Structured Streaming pair offset-capped admission (3,000 offsets per 5\,s trigger) with chained RocksDB deduplication and a single signed ($+1/-1$) dual-horizon (30\,s / 120\,s) window operator, routing malformed payloads to a dead-letter topic and reconciling late cancellations via idempotent Iceberg \texttt{MERGE INTO} tombstones with \texttt{VERSION AS OF} time-travel and small-file compaction. Online serving blends at most 40 candidates from indexed MongoDB collections via atomic generation pointer swaps, shifting rankings under live surges while keeping batch model and graph versions fixed.
+
+\medskip
+\noindent\textbf{Keywords:} Lambda architecture, Apache Iceberg, Apache Spark, Structured Streaming, RocksDB state store, event-time watermarks, collaborative filtering, GraphFrames, MongoDB indexing.
+
+\clearpage
+\tableofcontents
+\clearpage
+
+\section*{List of Abbreviations}
+\addcontentsline{toc}{section}{List of Abbreviations}
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Abbreviation} & \textbf{Meaning} \\
+\midrule
+ACID & Atomicity, Consistency, Isolation, Durability \\
+ALS & Alternating Least Squares (implicit-feedback collaborative filtering) \\
+DLQ & Dead-Letter Queue (Kafka topic for malformed/quarantined records) \\
+HDFS & Hadoop Distributed File System \\
+IXSCAN & Index Scan (MongoDB B-tree query plan, avoiding full collection scans) \\
+JVM & Java Virtual Machine \\
+KPI & Key Performance Indicator \\
+NDCG@K & Normalized Discounted Cumulative Gain at cutoff $K$ \\
+OOM & Out-of-Memory (JVM heap or Linux cgroup kill) \\
+RDD & Resilient Distributed Dataset \\
+ROC-AUC & Area Under the Receiver Operating Characteristic Curve \\
+RSS & Resident Set Size (physical memory footprint) \\
+SKU & Stock-Keeping Unit (distinct catalog product) \\
+\bottomrule
+\end{tabular}
+\end{center}
+\clearpage
+
+\listoffigures
+\clearpage
+\listoftables
+\clearpage
+
+\pagenumbering{arabic}
+\setcounter{page}{1}

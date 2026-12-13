@@ -1,6 +1,6 @@
 # Instacart Market Basket Recommendation System
 
-A distributed **Lambda + Apache Iceberg Lakehouse** big-data pipeline combining Spark batch analytics, Apache Iceberg `1.12.0` ACID tables on HDFS, Kafka + Spark Structured Streaming (`RocksDB`), ALS collaborative filtering, full-catalog GraphFrames PageRank, and a two-stage Spark MLlib LogisticRegression ranker (`unified_logreg`) — served through FastAPI and a 3-tab Web Control Room.
+A distributed **Lambda + Apache Iceberg Lakehouse** big-data pipeline combining Spark batch analytics, Apache Iceberg `1.12.0` ACID tables on HDFS, Kafka + Spark Structured Streaming (`RocksDB`), ALS collaborative filtering, full-catalog GraphFrames PageRank, and a two-stage Spark MLlib LogisticRegression ranker (`unified_logreg`) — served through FastAPI and a 4-tab Web Control Room.
 
 ## Architecture
 
@@ -13,7 +13,7 @@ Six Instacart CSVs ─▶ Module 1 (Clean Parquet + 33.8M Events)
                                  ├──▶ Module 3: RocksDB Signed Windows (+/-1) ──────────▶ MongoDB
                                  └──▶ Iceberg live_events (Append → MERGE Delete → Compact)
                                                                                          │
-FastAPI + 3-Tab Web Control Room (:18000) ◀─────────────────────────────────────────┘
+FastAPI + 4-Tab Web Control Room (:18000) ◀─────────────────────────────────────────┘
 ```
 
 | Layer / Module | Scope & Key Design |
@@ -59,7 +59,7 @@ Runs the 7-pod infra stack (`namenode`, `datanode`, `kafka`, `mongodb`, `spark-m
 bash scripts/k8s/minikube_demo.sh --mode fixture
 ```
 
-## 3-Tab Web Control Room Runbook
+## 4-Tab Web Control Room Runbook
 
 1. **`A · Batch efficiency`**
    - Inspects recorded batch/join/Iceberg/executor-scaling telemetry (wall time, bytes read, shuffle, spill, GC, task skew) and live WebHDFS Iceberg snapshots (`Sync & Compact Iceberg` runs `terminal order-line MERGE → rewrite_data_files + expire_snapshots` explicitly on demand).

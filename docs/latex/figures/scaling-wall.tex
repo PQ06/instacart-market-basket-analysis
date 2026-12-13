@@ -9,7 +9,7 @@
 
 \node[box,minimum width=3.5cm,minimum height=0.82cm] (w2) at (0,2.1) {10.25B pairs \& 3.2M baskets};
 \node[state,minimum width=4.3cm,minimum height=0.82cm] (h2) at (4.7,2.1) {238.4M graph pairs, 292 MB\\[-1pt]shuffle \& leaked JVM RDDs};
-\node[live,minimum width=4.7cm,minimum height=0.82cm] (c2) at (10.1,2.1) {$\le$90 retrieval, Broadcast join,\\[-1pt]96 partitions \& \texttt{algorithm\_stage}};
+\node[live,minimum width=4.7cm,minimum height=0.82cm] (c2) at (10.1,2.1) {$\le$90 retrieval, Broadcast join,\\[-1pt]96 partitions \& RDD release};
 
 \node[box,minimum width=3.5cm,minimum height=0.82cm] (w3) at (0,0.95) {Live surges, dups \& cancels};
 \node[state,minimum width=4.3cm,minimum height=0.82cm] (h3) at (4.7,0.95) {3.3$\times$ burst backlog, late\\[-1pt]events \& unbounded state};
