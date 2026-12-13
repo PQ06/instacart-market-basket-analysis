@@ -32,5 +32,5 @@
       "label": "HDFS NameNode UI"
     }
   },
-  "postCreateCommand": "pip install --no-cache-dir -r requirements.txt -r deploy/dashboard/requirements/api.txt && pip install --no-cache-dir ruff pytest"
+  "postCreateCommand": "bash .devcontainer/setup.sh"
 }

@@ -201,12 +201,22 @@ def _load_live_profile() -> dict[str, object]:
 
 
 def _ensure_full_dataset_prepared(scatter_weeks: int) -> None:
-    """Verify full cleaned Parquet & synthesized event feed exist and are readable."""
+    """Verify full cleaned Parquet & synthesized event feed exist, bootstrapping empty workspaces."""
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from src.module1.stage_hdfs import validate_clean_parquets, validate_events_parquet
 
     clean_dir = ROOT / "data" / "clean"
+    if not clean_dir.is_dir() or not any(clean_dir.iterdir()):
+        raw_dir = ROOT / "data" / "raw"
+        if not raw_dir.is_dir() or not any(raw_dir.glob("*.csv")):
+            run([sys.executable, str(Path(__file__).resolve().parents[2] / "scripts" / "fetch_instacart.py")])
+        run([
+            sys.executable, "-m", "src.module1.clean",
+            "--data-dir", str(ROOT / "data"),
+            "--raw-dir", str(raw_dir),
+            "--output-dir", str(clean_dir),
+        ])
     try:
         validate_clean_parquets(clean_dir)
     except (FileNotFoundError, ValueError) as exc:

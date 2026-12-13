@@ -28,10 +28,8 @@ FastAPI + 3-Tab Web Control Room (:18000) ◀───────────�
 > **Shared-Cluster Truth Boundary:** Local/Codespace runs share one 4-core Spark Standalone cluster (`2` workers `× 3584m`; batch `2 × 2c × 1536m`, streaming `2 × 1c × 768m`). Heavy actions (`engine_benchmark`, `checkpoint_recovery`, `stress_wave`) use explicit admission control and surface live cluster state rather than implying isolated parallel Spark execution.
 
 ### 1. Full Live Stack (HDFS + Iceberg + Kafka + Spark Streaming + ML/Graph + Web UI)
-Requires cleaned Instacart Parquet (`data/clean/`) and Docker Compose. In a fresh workspace/Codespace, fetch and clean the dataset once first:
+One command prepares any missing Instacart source/cleaned/synthesized files automatically on first run and starts Docker Compose:
 ```bash
-python3 scripts/fetch_instacart.py && python3 scripts/module1.py clean
-
 python3 scripts/dashboard/demo.py live-up
 # Open http://127.0.0.1:18000/  (add --rebuild to force fresh HDFS staging + Module 2/4 rebuild)
 

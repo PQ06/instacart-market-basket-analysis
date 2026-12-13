@@ -131,3 +131,32 @@ def test_live_warmup_cannot_succeed_on_an_uninitialized_watermark(monkeypatch):
     monkeypatch.setattr(demo.time, "sleep", lambda seconds: None)
     with pytest.raises(demo.DemoError, match="not verified"):
         demo._warm_live_stream(18000, {"warmup_events": 120, "timeout_seconds": 1, "poll_interval_seconds": .01})
+
+
+def test_live_preflight_bootstraps_empty_workspace_before_validating(tmp_path, monkeypatch):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from scripts.dashboard import demo
+    from src.module1.stage_hdfs import LANDING_FILES
+
+    calls: list[list[str]] = []
+
+    def fake_run(command, **_kwargs):
+        calls.append([str(part) for part in command])
+        joined = " ".join(calls[-1])
+        if "src.module1.clean" in joined:
+            clean = tmp_path / "data/clean"
+            clean.mkdir(parents=True, exist_ok=True)
+            for _, filename in LANDING_FILES:
+                pq.write_table(pa.table({"id": [1]}), clean / filename)
+        elif "src.module1.generate" in joined:
+            feed = tmp_path / "data/synthesized/latest"
+            feed.mkdir(parents=True, exist_ok=True)
+            pq.write_table(pa.table({"synthetic_date": ["2024-01-01"]}), feed / "events.parquet")
+
+    monkeypatch.setattr(demo, "ROOT", tmp_path)
+    monkeypatch.setattr(demo, "run", fake_run)
+    demo._ensure_full_dataset_prepared(4)
+    assert any("fetch_instacart.py" in " ".join(c) for c in calls)
+    assert any("src.module1.clean" in " ".join(c) for c in calls)
+    assert any("src.module1.generate" in " ".join(c) for c in calls)
