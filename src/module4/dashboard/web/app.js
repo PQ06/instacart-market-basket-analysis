@@ -1052,7 +1052,7 @@
 
   function highlightDlqPayload(rawPayload) {
     const escaped = esc(String(rawPayload || "").slice(0, 110));
-    return escaped.replace(/(&quot;MALFORMED&quot;|&quot;invalid_action&quot;|null)/g, `<span class="dlq-bad-token">$1</span>`);
+    return escaped.replace(/(MALFORMED|invalid_action|\bnull\b)/gi, `<span class="dlq-bad-token">$1</span>`);
   }
 
   async function refreshDlqInspector() {
@@ -1274,16 +1274,16 @@
       return;
     }
     box.innerHTML = `<table class="num-table">
-      <thead><tr><th>Min Co-Buy (w)</th><th>Undirected Edges</th><th>Directed Edges</th><th>Catalog Cov.</th><th>Status</th></tr></thead>
+      <thead><tr><th>Min w</th><th>Edges</th><th>Directed</th><th>Cov.</th><th>Role</th></tr></thead>
       <tbody>${trials.map((t) => {
         const cov = t.catalog_product_coverage != null ? `${(Number(t.catalog_product_coverage) * 100).toFixed(1)}%` : "—";
-        const isSelected = t.status === "passed";
+        const isSelected = t.catalog_product_coverage != null;
         return `<tr class="${isSelected ? "selected-row" : ""}">
           <td><strong>w ≥ ${fmtNum(t.min_edge_weight)}</strong></td>
           <td>${fmtNum(t.edge_count)}</td>
           <td>${fmtNum(t.directed_edge_count)}</td>
           <td>${cov}</td>
-          <td>${isSelected ? `<span class="tag-pill tag-parity">Selected</span>` : `<span class="muted">Measured</span>`}</td>
+          <td>${isSelected ? `<span class="tag-pill tag-parity">Active</span>` : `<span class="muted">Tested</span>`}</td>
         </tr>`;
       }).join("")}</tbody>
     </table>`;
@@ -1343,8 +1343,8 @@
       const strokeW = 1.6 + 4.2 * (n.weight / maxW);
       lines.push(`<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="#0284c7" stroke-opacity="0.45" stroke-width="${strokeW.toFixed(1)}" />`);
 
-      const mx = cx + r * 0.56 * cosA;
-      const my = cy + r * 0.56 * sinA;
+      const mx = cx + r * 0.64 * cosA;
+      const my = cy + r * 0.64 * sinA;
       const wLabel = fmtNum(n.weight);
       const pillW = Math.max(32, wLabel.length * 6.5 + 10);
       lines.push(`<rect x="${(mx - pillW / 2).toFixed(1)}" y="${(my - 8).toFixed(1)}" width="${pillW.toFixed(1)}" height="16" rx="4" fill="#f0f9ff" stroke="#bae6fd" stroke-width="1" />`);

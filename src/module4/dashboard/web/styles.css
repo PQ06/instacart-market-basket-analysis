@@ -45,6 +45,8 @@ code {
   padding: 0.1rem 0.35rem;
   border-radius: 5px;
   color: #0f172a;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .shell {
@@ -430,6 +432,8 @@ select, input[type="number"], input[type="text"] {
   font-family: inherit;
   max-width: 100%;
 }
+
+.wide-select { min-width: 15rem; }
 
 select:focus, input:focus {
   outline: 2px solid var(--accent);
@@ -866,6 +870,20 @@ th {
   font-size: 0.85rem;
 }
 
+.comparison-card.verdict-card span:not(.eyebrow) {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--text);
+}
+
+.evidence-details table th,
+.evidence-details table td {
+  padding: 0.4rem 0.45rem;
+  font-size: 0.82rem;
+}
+
 .eyebrow {
   font-size: 0.72rem;
   font-weight: 800;
@@ -1067,6 +1085,8 @@ th {
 
 @media (max-width: 720px) {
   .shell { padding: 0.6rem 0.65rem 1.8rem; }
+  .wide-select { min-width: 0; width: 100%; }
+  .scenario-bar label { max-width: 100%; flex-wrap: wrap; }
   .tabbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-grid, .kpi-grid-3 { grid-template-columns: minmax(0, 1fr); }
   .pipeline-steps, .bench-logs-grid, .recovery-stepper { grid-template-columns: minmax(0, 1fr); }
