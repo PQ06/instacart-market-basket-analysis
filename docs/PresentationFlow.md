@@ -15,15 +15,16 @@ classoption:
 
 \phase{1 · Project overview}
 \begin{center}
-\includegraphics[width=.92\linewidth,height=.43\textheight,keepaspectratio]{latex/figures/project-overview.pdf}
+\includegraphics[width=.84\linewidth,height=.38\textheight,keepaspectratio]{latex/figures/project-overview.pdf}
 \end{center}
 
-- **Repeat & discovery:** Predict weekly staples (**59.0%**) from past orders while surfacing new products (**41.0%**) via ALS and co-purchase graphs.
-- **Live trend awareness:** Detect sudden store-wide demand surges within minutes and promote rising items into every top-20 list.
-- **Cold-start & low latency:** Serve new shoppers immediately from live trends and answer API requests in milliseconds without running Spark online.
+- **Predict regular groceries:** Remind returning shoppers of their weekly staples.
+- **Suggest new products:** Help shoppers discover relevant new items.
+- **React to live surges:** Surface items suddenly trending across the store.
+- **Support new shoppers:** Serve useful top-20 lists even with zero history.
 
 ::: notes
-Before diving into the architecture, here is the product we are building. We develop a trend-aware online grocery recommendation system on the 33.82-million-row Instacart dataset. On the left, 59 percent of grocery purchases are repeat staples while 41 percent are products a shopper has never bought before, so we need both personal history and discovery models. On the right, our system delivers four expected features: personalized staple prediction, new-item discovery, minute-level live trend detection, and instant cold-start lists for brand-new shoppers.
+Our project builds an online grocery recommendation system on the real Instacart dataset of 33.82 million purchases across 206,000 shoppers and 49,700 products. Shoppers buy repeat staples about 59 percent of the time and new items 41 percent of the time. Our system aims to deliver four simple product features: predicting weekly staples, suggesting new items, reacting to live store-wide demand surges within minutes, and serving useful top-20 lists to brand-new shoppers.
 :::
 
 

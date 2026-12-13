@@ -265,10 +265,11 @@ def run_runtime() -> int:
         if any(row.pagerank is None or row.pagerank != row.pagerank or abs(row.pagerank) == float("inf") for row in rank_rows):
             raise RuntimeError("GraphFrames returned a null or non-finite PageRank")
 
+        hdfs_probe = f"{smoke.root}/hdfs_probe"
         spark.createDataFrame([(run_id, 1), (run_id, 2)], "run_id string, value int").repartition(2).write.parquet(
-            smoke.root
+            hdfs_probe
         )
-        hdfs_count = spark.read.parquet(smoke.root).where(f"run_id = '{run_id}'").count()
+        hdfs_count = spark.read.parquet(hdfs_probe).where(f"run_id = '{run_id}'").count()
         if hdfs_count != 2:
             raise RuntimeError(f"HDFS worker write/read count mismatch: {hdfs_count}")
 
