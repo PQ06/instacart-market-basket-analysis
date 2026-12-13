@@ -287,7 +287,7 @@ def _warm_live_stream(port: int, settings: dict[str, object]) -> None:
                 f"http://127.0.0.1:{port}/api/v1/streaming/metrics?source_namespace=instacart-live", timeout=2,
             ) as response:
                 metrics = json.load(response)["metrics"]
-            watermark = metrics["event_time_watermark"]
+            watermark = metrics["event_time_watermark"] if isinstance(metrics, dict) else None
             if (watermark and datetime.fromisoformat(watermark.replace("Z", "+00:00")).timestamp() > 30
                     and metrics["session_totals"]["input_rows"] >= count
                     and metrics["session_totals"]["bundles_created"] > 0):

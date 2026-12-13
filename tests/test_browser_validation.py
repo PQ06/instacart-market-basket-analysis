@@ -100,6 +100,7 @@ def test_live_warmup_waits_for_watermark_and_published_trends(monkeypatch):
 
     replies = [
         {"events_sent": 120},
+        {"metrics": None},
         {"metrics": {"event_time_watermark": "1970-01-01T00:00:00Z", "session_totals": {"input_rows": 120, "bundles_created": 0}}},
         {"metrics": {"event_time_watermark": "2026-05-01T12:00:00Z", "session_totals": {"input_rows": 120, "bundles_created": 1}}},
     ]
@@ -107,7 +108,7 @@ def test_live_warmup_waits_for_watermark_and_published_trends(monkeypatch):
     monkeypatch.setattr(demo.urllib.request, "urlopen", opener)
     monkeypatch.setattr(demo.time, "sleep", lambda seconds: None)
     demo._warm_live_stream(18000, {"warmup_events": 120, "timeout_seconds": 1, "poll_interval_seconds": .01})
-    assert opener.call_count == 3
+    assert opener.call_count == 4
     assert json.loads(opener.call_args_list[0].args[0].data) == {"scenario": "normal", "count": 120}
 
 
