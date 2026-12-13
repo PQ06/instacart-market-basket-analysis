@@ -88,7 +88,7 @@ Because the public release provides relative inter-order day gaps rather than ab
 
 ## Leakage-Free Chronological Split and Worked Feature Example
 
-Evaluating next-basket recommendation without temporal leakage requires separating internal ranker fitting from final batch scoring and held-out testing (Figure \ref{fig:temporal-split}). For a shopper with four prior baskets and one official labeled basket, internal model fitting uses baskets 1--3 for features and basket 4 as the binary label (1 if purchased in basket 4, 0 otherwise). Critically, collaborative factors, co-purchase graph edges, and item popularity priors are all recomputed exclusively from the internal history split; excluding basket 4 only from per-user counts would still leak basket 4 through shared ALS and graph features. For final batch scoring across all 206,209 users, all prior baskets supply features while the official labeled split (`order_products__train`, 131,209 users) remains strictly untouched until evaluation.
+Evaluating next-basket recommendation without temporal leakage requires separating internal ranker fitting from final batch scoring and held-out testing (Figure \ref{fig:temporal-split}). For a shopper with four prior baskets and one official labeled basket, internal model fitting uses baskets 1--3 for features and basket 4 as the binary label (1 if purchased in basket 4, 0 otherwise). Critically, collaborative factors, co-purchase graph edges, and item popularity priors are all recomputed exclusively from the internal history split; excluding basket 4 only from per-user counts would still leak basket 4 through shared ALS and graph features. For final batch scoring across all 206,209 users, all prior baskets supply features while the official held-out evaluation split (131,209 users) remains strictly untouched until evaluation.
 
 \begin{figure}[htbp]
 \centering
@@ -130,7 +130,7 @@ Figure \ref{fig:arch} shows the complete Lambda \citep{marz2015} and Apache Iceb
 \label{fig:arch}
 \end{figure}
 
-Running HDFS, Kafka, MongoDB, Spark Master, two Spark Workers, and FastAPI simultaneously on a 15 GiB host with zero swap exposes an immediate systems hazard: default JVM ergonomic heaps across these daemons reserve over 5 GiB before a single Spark executor starts, triggering Linux cgroup OOM kills. Assigning explicit heap and WiredTiger ceilings (`8.375 GiB` combined nominal daemon budget; full breakdown in Appendix B) holds full-scale batch execution to **9.7 GiB peak host RAM** and **6.6 GiB steady-state live RAM**, completing **9,170 Spark tasks with zero failures**.
+Running HDFS, Kafka, MongoDB, Spark Master, two Spark Workers, and FastAPI simultaneously on a 15 GiB host with zero swap exposes an immediate systems hazard: default JVM ergonomic heaps across these daemons reserve over 5 GiB before a single Spark executor starts, triggering Linux cgroup OOM kills. Assigning explicit heap and WiredTiger ceilings (8.375 GiB combined nominal daemon budget; full breakdown in Appendix B) holds full-scale batch execution to **9.7 GiB peak host RAM** and **6.6 GiB steady-state live RAM**, completing **9,170 Spark tasks with zero failures**.
 
 ## Taming Quadratic Graph Expansion and Distinguishing Graph Signals
 
@@ -308,7 +308,7 @@ with $(\alpha, \beta, \gamma) = (0.5, 0.2, 0.3)$ for warm users and $(0, 0, 1)$ 
 
 ## Offline Recommendation Quality and Weight Sensitivity
 
-All offline recommendation metrics (`NDCG@K` \citep{jarvelin2002}) are evaluated on the official held-out `order_products__train` split across **131,209** users (122,607 with at least one reordered truth item; 107,008 with at least one new-to-user truth item). Table \ref{tab:evaluation} and Figures \ref{fig:subgroups}--\ref{fig:ablation} report the unified results from the live full-cluster run alongside the baseline receipts.
+All offline recommendation metrics (`NDCG@K` \citep{jarvelin2002}) are evaluated on the official held-out next-basket split across **131,209** users (122,607 with at least one reordered truth item; 107,008 with at least one new-to-user truth item). Table \ref{tab:evaluation} and Figures \ref{fig:subgroups}--\ref{fig:ablation} report the unified results from the live full-cluster run alongside the baseline receipts.
 
 \begin{table}[htbp]
 \centering
@@ -366,14 +366,14 @@ Rather than replaying static caches, the Web Control Room executes real Spark, K
 \label{tab:control-room}
 \end{table}
 
-Separately, a controlled `local[2]` synthetic publication trace (`48` acknowledged Kafka events across two finalized windows) confirmed immutable multi-version visibility in `12.29 s` and `7.33 s` from watermark-advancing acknowledgement to MongoDB visibility, flipping the top-ranked product while leaving the earlier bundle unchanged. This trace isolates publication delay from cluster checkpoint recovery.
+Separately, a controlled 2-core local synthetic publication trace (48 acknowledged Kafka events across two finalized windows) confirmed immutable multi-version visibility in 12.29 s and 7.33 s from watermark-advancing acknowledgement to MongoDB visibility, flipping the top-ranked product while leaving the earlier bundle unchanged. This trace isolates publication delay from cluster checkpoint recovery.
 
 ## Governance, Retention, Kubernetes Portability, and Scaling Boundary
 
 Every operational boundary is explicitly separated between **verified controls** and **configured/untested scale-out behavior**:
 
 - **Retention and namespace governance:** Iceberg `expire_snapshots` bounds HDFS metadata growth after compaction, Kafka topic retention bounds replay logs, and Kubernetes manifests isolate workloads inside a dedicated namespace. Role-based access control, TLS encryption in transit, and multi-tenant quotas are documented as production governance requirements rather than tested on the local container stack.
-- **Kubernetes portability:** An 8-pod single-host Minikube deployment (7 infrastructure pods plus 1 serving API pod, Figure \ref{fig:k8s}) validates container orchestration, service discovery, persistent storage, and sequential job execution (`step_input` through `step_hybrid`) in fixture mode.
+- **Kubernetes portability:** An 8-pod single-host Minikube deployment (7 infrastructure pods plus 1 serving API pod, Figure \ref{fig:k8s}) validates container orchestration, service discovery, persistent storage, and sequential execution of all six pipeline stages in fixture mode.
 - **Single-host to multi-node scaling boundary:** All full-scale measurements ran on one physical 4-core, 15 GiB RAM (0 B swap) host. While every distributed mechanism (broadcast joins, Iceberg manifest pruning, clustered sorted writes, 96-partition graph shuffles, RocksDB watermarks, and atomic pointer swaps) transfers unchanged to multi-node YARN or Kubernetes clusters, horizontal throughput scaling must be re-measured across independent hosts where network shuffle bandwidth, HDFS rack locality, multi-broker Kafka replication (`RF=3`), and concurrent Iceberg catalog commits dominate.
 
 \begin{figure}[htbp]
@@ -434,7 +434,7 @@ Global PageRank & Graph & 0.017 & Stationary GraphFrames PageRank over the co-pu
 \FloatBarrier
 # Single-Source-of-Truth Parameters and Container Budget
 
-All pipeline, model, streaming, and resource controls live in a single canonical YAML configuration (`config/pipeline.yaml`) paired with explicit container caps (`compose.yaml`), summarized in Table \ref{tab:params}.
+All pipeline, model, streaming, and resource controls live in a single canonical YAML configuration paired with explicit container memory limits, summarized in Table \ref{tab:params}.
 
 \begin{table}[htbp]
 \centering
@@ -449,7 +449,7 @@ Streaming windows & 30 s / 120 s horizons; 10 s slide; 30 s watermark & Single-o
 Ingestion \& Iceberg & 65,536-row chunks; \texttt{fanout-enabled=false}; \texttt{scatter\_weeks=4} & Constant ingest RAM; 1 open Parquet writer/task \\
 Stage-1 \& Graph bounds & 35 hist / 20 ALS / 15 graph / 20 pop; 96 edge parts & $\le 90$/user ($\le 18.56$M pairs); 238.43M-pair skew \\
 Stage-2 Ranker \& Hybrid & 15K fit users; \texttt{regParam=0.05}; $\alpha/\beta/\gamma = 0.5/0.2/0.3$ & Leakage-free ranking and decoupled online blend \\
-Daemon caps (\texttt{compose.yaml}) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1 GiB MongoDB cache & 8.375 GiB nominal cap; 9.7 GiB peak / 6.6 GiB live \\
+Daemon caps (containers) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1 GiB MongoDB cache & 8.375 GiB nominal cap; 9.7 GiB peak / 6.6 GiB live \\
 \bottomrule
 \end{tabular}
 \caption[Canonical configuration parameters and container memory caps]{Single-source-of-truth parameters governing batch compute, streaming backpressure, lakehouse writes, and host memory safety.}
@@ -459,10 +459,10 @@ Daemon caps (\texttt{compose.yaml}) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1 GiB M
 \FloatBarrier
 # Historical Plain-Parquet Baseline (Pre-Iceberg Context)
 
-Before migrating to Apache Iceberg 1.12.0, an earlier isolated validation (`Oct 2026`, 2 cores, $1\times 1$ GiB executor, 32 shuffle partitions, `scatter_weeks=13`, 456 daily directories, 177,739 rows in a 7-day slice) measured plain Parquet on HDFS. Because hardware, partition scatter, and slice row counts differ from the live Iceberg cluster, those timings are **not** directly comparable in wall-clock seconds, but they illustrate two qualitative behaviors that motivated our lakehouse upgrade:
+Before migrating to Apache Iceberg 1.12.0, an earlier isolated validation (Oct 2026, 2 cores, $1\times 1$ GiB executor, 32 shuffle partitions, 13-week scatter, 456 daily directories, 177,739 rows in a 7-day slice) measured plain Parquet on HDFS. Because hardware, partition scatter, and slice row counts differ from the live Iceberg cluster, those timings are **not** directly comparable in wall-clock seconds, but they illustrate two qualitative behaviors that motivated our lakehouse upgrade:
 
-1. **Plain-Parquet date-expression gap:** Without Iceberg manifest statistics, filtering by a date expression over timestamps scanned all 456 directories (`1.667 s`) compared with explicit partition predicates (`0.075 s`, a 22.25$\times$ penalty). Iceberg 1.12.0 eliminates this failure mode automatically (`0.143 s` vs.\ `0.109 s`, both reading `1.31 MB`).
-2. **Cold storage cache break-even:** Under cold plain-Parquet reads (`2.110 s` uncached vs.\ `2.176 s` build + `0.088 s` reuse), explicit Spark caching broke even at $n = 2$ identical uses (Figure \ref{fig:cache}). On the live containerized Iceberg host, warm Linux OS page caches compress this gap (`2.158 s` vs.\ `2.095 s`), showing why caching must always be measured rather than assumed.
+1. **Plain-Parquet date-expression gap:** Without Iceberg manifest statistics, filtering by a date expression over timestamps scanned all 456 directories (1.667 s) compared with explicit partition predicates (0.075 s, a 22.25$\times$ penalty). Iceberg 1.12.0 eliminates this failure mode automatically (0.143 s vs.\ 0.109 s, both reading 1.31 MB).
+2. **Cold storage cache break-even:** Under cold plain-Parquet reads (2.110 s uncached vs.\ 2.176 s build + 0.088 s reuse), explicit Spark caching broke even at $n = 2$ identical uses (Figure \ref{fig:cache}). On the live containerized Iceberg host, warm Linux OS page caches compress this gap (2.158 s vs.\ 2.095 s), showing why caching must always be measured rather than assumed.
 
 \begin{figure}[htbp]
 \centering

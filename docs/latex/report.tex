@@ -338,9 +338,8 @@ co-purchase graph edges, and item popularity priors are all recomputed
 exclusively from the internal history split; excluding basket 4 only
 from per-user counts would still leak basket 4 through shared ALS and
 graph features. For final batch scoring across all 206,209 users, all
-prior baskets supply features while the official labeled split
-(\texttt{order\_products\_\_train}, 131,209 users) remains strictly
-untouched until evaluation.
+prior baskets supply features while the official held-out evaluation
+split (131,209 users) remains strictly untouched until evaluation.
 
 \begin{figure}[htbp]
 \centering
@@ -430,10 +429,10 @@ FastAPI simultaneously on a 15 GiB host with zero swap exposes an
 immediate systems hazard: default JVM ergonomic heaps across these
 daemons reserve over 5 GiB before a single Spark executor starts,
 triggering Linux cgroup OOM kills. Assigning explicit heap and
-WiredTiger ceilings (\texttt{8.375\ GiB} combined nominal daemon budget;
-full breakdown in Appendix B) holds full-scale batch execution to
-\textbf{9.7 GiB peak host RAM} and \textbf{6.6 GiB steady-state live
-RAM}, completing \textbf{9,170 Spark tasks with zero failures}.
+WiredTiger ceilings (8.375 GiB combined nominal daemon budget; full
+breakdown in Appendix B) holds full-scale batch execution to \textbf{9.7
+GiB peak host RAM} and \textbf{6.6 GiB steady-state live RAM},
+completing \textbf{9,170 Spark tasks with zero failures}.
 
 \subsection{Taming Quadratic Graph Expansion and Distinguishing Graph
 Signals}\label{taming-quadratic-graph-expansion-and-distinguishing-graph-signals}
@@ -767,12 +766,12 @@ Boundaries}\label{unified-evaluation-live-verification-and-operational-boundarie
 Sensitivity}\label{offline-recommendation-quality-and-weight-sensitivity}
 
 All offline recommendation metrics (\texttt{NDCG@K}
-\citep{jarvelin2002}) are evaluated on the official held-out
-\texttt{order\_products\_\_train} split across \textbf{131,209} users
-(122,607 with at least one reordered truth item; 107,008 with at least
-one new-to-user truth item). Table \ref{tab:evaluation} and Figures
-\ref{fig:subgroups}--\ref{fig:ablation} report the unified results from
-the live full-cluster run alongside the baseline receipts.
+\citep{jarvelin2002}) are evaluated on the official held-out next-basket
+split across \textbf{131,209} users (122,607 with at least one reordered
+truth item; 107,008 with at least one new-to-user truth item). Table
+\ref{tab:evaluation} and Figures \ref{fig:subgroups}--\ref{fig:ablation}
+report the unified results from the live full-cluster run alongside the
+baseline receipts.
 
 \begin{table}[htbp]
 \centering
@@ -862,13 +861,12 @@ rather than frozen into static offline tables.
 \label{tab:control-room}
 \end{table}
 
-Separately, a controlled \texttt{local{[}2{]}} synthetic publication
-trace (\texttt{48} acknowledged Kafka events across two finalized
-windows) confirmed immutable multi-version visibility in
-\texttt{12.29\ s} and \texttt{7.33\ s} from watermark-advancing
-acknowledgement to MongoDB visibility, flipping the top-ranked product
-while leaving the earlier bundle unchanged. This trace isolates
-publication delay from cluster checkpoint recovery.
+Separately, a controlled 2-core local synthetic publication trace (48
+acknowledged Kafka events across two finalized windows) confirmed
+immutable multi-version visibility in 12.29 s and 7.33 s from
+watermark-advancing acknowledgement to MongoDB visibility, flipping the
+top-ranked product while leaving the earlier bundle unchanged. This
+trace isolates publication delay from cluster checkpoint recovery.
 
 \subsection{Governance, Retention, Kubernetes Portability, and Scaling
 Boundary}\label{governance-retention-kubernetes-portability-and-scaling-boundary}
@@ -891,8 +889,8 @@ behavior}:
   \textbf{Kubernetes portability:} An 8-pod single-host Minikube
   deployment (7 infrastructure pods plus 1 serving API pod, Figure
   \ref{fig:k8s}) validates container orchestration, service discovery,
-  persistent storage, and sequential job execution (\texttt{step\_input}
-  through \texttt{step\_hybrid}) in fixture mode.
+  persistent storage, and sequential execution of all six pipeline
+  stages in fixture mode.
 \item
   \textbf{Single-host to multi-node scaling boundary:} All full-scale
   measurements ran on one physical 4-core, 15 GiB RAM (0 B swap) host.
@@ -983,9 +981,8 @@ Global PageRank & Graph & 0.017 & Stationary GraphFrames PageRank over the co-pu
 Budget}\label{single-source-of-truth-parameters-and-container-budget}
 
 All pipeline, model, streaming, and resource controls live in a single
-canonical YAML configuration (\texttt{config/pipeline.yaml}) paired with
-explicit container caps (\texttt{compose.yaml}), summarized in Table
-\ref{tab:params}.
+canonical YAML configuration paired with explicit container memory
+limits, summarized in Table \ref{tab:params}.
 
 \begin{table}[htbp]
 \centering
@@ -1000,7 +997,7 @@ Streaming windows & 30 s / 120 s horizons; 10 s slide; 30 s watermark & Single-o
 Ingestion \& Iceberg & 65,536-row chunks; \texttt{fanout-enabled=false}; \texttt{scatter\_weeks=4} & Constant ingest RAM; 1 open Parquet writer/task \\
 Stage-1 \& Graph bounds & 35 hist / 20 ALS / 15 graph / 20 pop; 96 edge parts & $\le 90$/user ($\le 18.56$M pairs); 238.43M-pair skew \\
 Stage-2 Ranker \& Hybrid & 15K fit users; \texttt{regParam=0.05}; $\alpha/\beta/\gamma = 0.5/0.2/0.3$ & Leakage-free ranking and decoupled online blend \\
-Daemon caps (\texttt{compose.yaml}) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1 GiB MongoDB cache & 8.375 GiB nominal cap; 9.7 GiB peak / 6.6 GiB live \\
+Daemon caps (containers) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1 GiB MongoDB cache & 8.375 GiB nominal cap; 9.7 GiB peak / 6.6 GiB live \\
 \bottomrule
 \end{tabular}
 \caption[Canonical configuration parameters and container memory caps]{Single-source-of-truth parameters governing batch compute, streaming backpressure, lakehouse writes, and host memory safety.}
@@ -1013,13 +1010,13 @@ Daemon caps (\texttt{compose.yaml}) & 512 MiB Kafka/HDFS; 384 MiB Spark; 1 GiB M
 Context)}\label{historical-plain-parquet-baseline-pre-iceberg-context}
 
 Before migrating to Apache Iceberg 1.12.0, an earlier isolated
-validation (\texttt{Oct\ 2026}, 2 cores, \(1\times 1\) GiB executor, 32
-shuffle partitions, \texttt{scatter\_weeks=13}, 456 daily directories,
-177,739 rows in a 7-day slice) measured plain Parquet on HDFS. Because
-hardware, partition scatter, and slice row counts differ from the live
-Iceberg cluster, those timings are \textbf{not} directly comparable in
-wall-clock seconds, but they illustrate two qualitative behaviors that
-motivated our lakehouse upgrade:
+validation (Oct 2026, 2 cores, \(1\times 1\) GiB executor, 32 shuffle
+partitions, 13-week scatter, 456 daily directories, 177,739 rows in a
+7-day slice) measured plain Parquet on HDFS. Because hardware, partition
+scatter, and slice row counts differ from the live Iceberg cluster,
+those timings are \textbf{not} directly comparable in wall-clock
+seconds, but they illustrate two qualitative behaviors that motivated
+our lakehouse upgrade:
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -1027,18 +1024,17 @@ motivated our lakehouse upgrade:
 \item
   \textbf{Plain-Parquet date-expression gap:} Without Iceberg manifest
   statistics, filtering by a date expression over timestamps scanned all
-  456 directories (\texttt{1.667\ s}) compared with explicit partition
-  predicates (\texttt{0.075\ s}, a 22.25\(\times\) penalty). Iceberg
-  1.12.0 eliminates this failure mode automatically (\texttt{0.143\ s}
-  vs.~\texttt{0.109\ s}, both reading \texttt{1.31\ MB}).
+  456 directories (1.667 s) compared with explicit partition predicates
+  (0.075 s, a 22.25\(\times\) penalty). Iceberg 1.12.0 eliminates this
+  failure mode automatically (0.143 s vs.~0.109 s, both reading 1.31
+  MB).
 \item
   \textbf{Cold storage cache break-even:} Under cold plain-Parquet reads
-  (\texttt{2.110\ s} uncached vs.~\texttt{2.176\ s} build +
-  \texttt{0.088\ s} reuse), explicit Spark caching broke even at
-  \(n = 2\) identical uses (Figure \ref{fig:cache}). On the live
-  containerized Iceberg host, warm Linux OS page caches compress this
-  gap (\texttt{2.158\ s} vs.~\texttt{2.095\ s}), showing why caching
-  must always be measured rather than assumed.
+  (2.110 s uncached vs.~2.176 s build + 0.088 s reuse), explicit Spark
+  caching broke even at \(n = 2\) identical uses (Figure
+  \ref{fig:cache}). On the live containerized Iceberg host, warm Linux
+  OS page caches compress this gap (2.158 s vs.~2.095 s), showing why
+  caching must always be measured rather than assumed.
 \end{enumerate}
 
 \begin{figure}[htbp]

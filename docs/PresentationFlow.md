@@ -136,7 +136,7 @@ Both products have 20 purchases over 120 seconds, but the 30-second sub-window s
 \diagram{lakehouse-acid}
 \end{center}
 
-Checkpoints preserve `query_id` & dedup; malformed rows route to DLQ (at-most-once); late cancels persist as Iceberg tombstones with `VERSION AS OF` & compaction.
+Checkpoints preserve query identity & dedup; malformed rows route to DLQ (at-most-once); late cancels persist as Iceberg tombstones with `VERSION AS OF` & compaction.
 
 ::: notes
 A cancellation needs two representations. Inside the 120-second window, +1 and -1 sum to zero for live demand. After a window closes, Iceberg MERGE INTO writes a durable cancellation tombstone per order-product pair so replayed purchases can never resurrect a cancelled line. Time-travel diffs verify the exact before/after counts, and compaction cleans up small HDFS streaming files.
@@ -170,8 +170,8 @@ At request time, FastAPI runs zero Spark jobs. Batch publishes complete generati
 \textbf{Console tab} & \textbf{Live workload executed on cluster} & \textbf{What to verify on screen}\\
 \midrule
 \textbf{1 · Compute \& Plans} & Iceberg join/scan plans + sequential Spark vs.\ Pandas under equal 2,048 MiB RSS budget & Output parity first; compare Pandas RSS against Spark Driver + Worker RSS\\
-\textbf{2 · Stream \& Recovery} & 660-rec quality wave (30 poison, 60 dup), 400-rec cancel wave (199 pairs), 12.2K burst, kill-restart & Poison $\rightarrow$ DLQ; net cancel = 0; lag vs.\ RocksDB eviction; same \texttt{query\_id}, 20 replays suppressed\\
-\textbf{3 · Lakehouse ACID} & Sync Kafka stream into Iceberg \texttt{live\_events}, diff snapshots, run \texttt{rewrite\_data\_files} & \texttt{VERSION AS OF} tombstone counts match; compaction merges small HDFS files\\
+\textbf{2 · Stream \& Recovery} & 660-rec quality wave (30 poison, 60 dup), 400-rec cancel wave (199 pairs), 12.2K burst, kill-restart & Poison $\rightarrow$ DLQ; net cancel = 0; lag vs.\ RocksDB eviction; same query identity, 20 replays suppressed\\
+\textbf{3 · Lakehouse ACID} & Sync Kafka stream into Iceberg live-events table, diff snapshots, run small-file compaction & \texttt{VERSION AS OF} tombstone counts match; compaction merges small HDFS files\\
 \textbf{4 · Lambda Serving} & 30-call (4-worker) MongoDB \texttt{IXSCAN} probe + 1,000-event rush (warm user \& Cold User 999999999) & Verified \texttt{IXSCAN}; fixed model/graph; stacked $\alpha|\beta|\gamma$ bars explain exact rank shifts\\
 \bottomrule
 \end{tabular}
@@ -179,7 +179,7 @@ At request time, FastAPI runs zero Spark jobs. Batch publishes complete generati
 \endgroup
 
 \vspace{0.35em}
-Switching now to the live 4-tab Control Room at `http://127.0.0.1:18000/`.
+Next: live walkthrough across all four Control Room tabs.
 
 ::: notes
 Now we switch live to the browser. We will walk straight across the four tabs in order: first physical plans and fair Spark-vs-Pandas RSS, second streaming quality, cancellation, and checkpoint recovery, third Iceberg ACID time-travel and compaction, and finally live MongoDB IXSCAN serving under a +1,000-event demand surge. If time is short, we focus on Tabs 1, 3, and 4.
@@ -196,8 +196,8 @@ Now we switch live to the browser. We will walk straight across the four tabs in
 \toprule
 \textbf{Distributed problem} & \textbf{Root cause} & \textbf{General big-data solution}\\
 \midrule
-Partitioned write OOM & Unsorted writes hold $\sim$60 columnar buffers/task & Repartition + sort (\texttt{fanout-enabled=false} $\rightarrow$ 1 writer/task)\\
-Iterative Spark leaks & DataFrame \texttt{.unpersist()} ignores MLlib/GraphX RDDs & Stage wide DAGs to Parquet; release backend RDDs on exit\\
+Partitioned write OOM & Unsorted writes hold $\sim$60 columnar buffers/task & Repartition + sort (clustered writer $\rightarrow$ 1 writer/task)\\
+Iterative Spark leaks & DataFrame unpersist ignores MLlib/GraphX RDDs & Stage wide DAGs to Parquet; release backend RDDs on exit\\
 Physical plan variance & Fact shuffle, spill \& unpruned scans dominate I/O & Broadcast dims (7.10$\times$ faster) \& Iceberg manifests (108.6$\times$ I/O)\\
 Bounded stream state & Overlapping windows inflate off-heap RocksDB state & Fold 30\,s/120\,s in 1 operator; decouple offset cap vs.\ watermark\\
 Coherence \& recovery & Restart $\neq$ recovery $\neq$ torn serving reads & Isolate 4 state owners (DLQ, checkpoint, tombstones, pointer swap)\\
@@ -220,7 +220,7 @@ To close: the core lesson is respecting the real unit of work—one order line b
 \diagram{temporal-split}
 \end{center}
 
-`order_products__train` (**1.38M** rows, **131,209** users) is never touched during feature extraction, ALS fitting, graph construction, or ranker training.
+The official held-out evaluation split (**1.38M** rows, **131,209** users) is never touched during feature extraction, ALS fitting, graph construction, or ranker training.
 
 
 ## Backup: Stage-1 candidate bounding (10.25B to 18.56M)
