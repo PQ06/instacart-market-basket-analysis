@@ -1,4 +1,4 @@
-"""Build the report and Beamer deck from Markdown and retained evidence.
+"""Build the report from Markdown and retained evidence.
 
 Requires Pandoc, pdflatex, and matplotlib. No pipeline services are started.
 """
@@ -78,7 +78,7 @@ def charts() -> None:
     axes[0].barh([1, 0], join_vals, height=0.52, color=[NAVY, TEAL])
     axes[0].set_yticks([1, 0], ["Sort-Merge\n(292.2 MB shuffle)", "Broadcast-Hash\n(6.1 KB shuffle)"])
     axes[0].set(title="Join on 32.43M prior lines", xlabel="Median elapsed time (s)", xlim=(0, 22.0))
-    axes[0].text(join_vals[0] + 0.4, 1, f"{join_vals[0]:.2f} s\n(433 MB spill)", va="center", fontsize=12)
+    axes[0].text(join_vals[0] + 0.4, 1, f"{join_vals[0]:.2f} s\n(30 MB disk spill)", va="center", fontsize=12)
     axes[0].text(join_vals[1] + 0.4, 0, f"{join_vals[1]:.2f} s\n(7.10x faster, 0 B spill)",
                  va="center", fontsize=12, color=TEAL, fontweight="bold")
 
@@ -290,20 +290,15 @@ def run(command: list[str]) -> None:
     subprocess.run(command, cwd=DOCS, check=True)
 
 
-def convert(pandoc: str, source: str, target: str, *, slides: bool = False) -> None:
-    command = [pandoc, source, "--standalone", "--eol=lf",
-               "--from=markdown+raw_tex+fenced_divs+tex_math_single_backslash",
-               "--output", target]
-    if slides:
-        command += ["--to=beamer", "--slide-level=2", "--include-in-header=latex/slides-header.tex"]
-    else:
-        command += ["--to=latex", "--number-sections",
-                    "--natbib", "--bibliography=latex/references.bib", "-V", "biblio-style=unsrtnat",
-                    "-V", "natbiboptions=numbers,sort&compress", "-V", "documentclass=article",
-                    "-V", "papersize=a4", "-V", "fontsize=11pt", "-V", "geometry:margin=25mm",
-                    "--include-in-header=latex/report-header.tex",
-                    "--include-before-body=latex/frontmatter.tex"]
-    run(command)
+def convert_report(pandoc: str) -> None:
+    run([pandoc, "ReportFlow.md", "--standalone", "--eol=lf",
+         "--from=markdown+raw_tex+fenced_divs+tex_math_single_backslash",
+         "--output", "latex/report.tex", "--to=latex", "--number-sections",
+         "--natbib", "--bibliography=latex/references.bib", "-V", "biblio-style=unsrtnat",
+         "-V", "natbiboptions=numbers,sort&compress", "-V", "documentclass=article",
+         "-V", "papersize=a4", "-V", "fontsize=11pt", "-V", "geometry:margin=25mm",
+         "--include-in-header=latex/report-header.tex",
+         "--include-before-body=latex/frontmatter.tex"])
 
 
 def cleanup_aux() -> None:
@@ -324,18 +319,20 @@ def main() -> None:
     FIGURES.mkdir(parents=True, exist_ok=True)
     OUTPUT.mkdir(parents=True, exist_ok=True)
     charts()
-    convert(args.pandoc, "ReportFlow.md", "latex/report.tex")
-    convert(args.pandoc, "PresentationFlow.md", "latex/presentation.tex", slides=True)
-    for name in ["report", "presentation"]:
-        run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
-             "-file-line-error", "-output-directory=../output/pdf", f"latex/{name}.tex"])
-        if name == "report":
-            run(["bibtex", "../output/pdf/report"])
-        for _ in range(2):
-            run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
-                 "-file-line-error", "-output-directory=../output/pdf", f"latex/{name}.tex"])
+    convert_report(args.pandoc)
+    latex = ["pdflatex", "-interaction=nonstopmode", "-halt-on-error",
+             "-file-line-error", "-output-directory=../output/pdf", "latex/report.tex"]
+    run(latex)
+    run(["bibtex", "../output/pdf/report"])
+    for _ in range(4):
+        run(latex)
+        log = (OUTPUT / "report.log").read_text(errors="replace")
+        if "Rerun to get" not in log and "undefined references" not in log:
+            break
+    else:
+        raise RuntimeError("Report references did not settle. Inspect report.log.")
     cleanup_aux()
-    print("Built PDF artifacts in", OUTPUT)
+    print("Built report PDF in", OUTPUT)
 
 
 if __name__ == "__main__":

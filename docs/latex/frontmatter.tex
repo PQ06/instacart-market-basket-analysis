@@ -52,11 +52,13 @@ Distributed Batch Processing, Event-Time Streaming, ACID Lakehouse Storage, and 
 \section*{Abstract}
 \addcontentsline{toc}{section}{Abstract}
 
-A grocery recommender must reconcile two signals that evolve on different clocks and carry different computational costs: household repeat habits accumulated across months of orders, and sudden store-wide demand surges emerging over minutes. We design, implement, and verify a distributed Lambda and Apache Iceberg lakehouse system over the full Instacart dataset (33.82 million order lines across 206,209 households and 49,688 products) under a strict zero-swap memory ceiling on a 4-core, 15 GiB RAM host.
+A grocery recommender must recognise a household's regular purchases and respond when demand changes across the store. This study examines how to combine those signals under a fixed computing budget. The experiment uses 33.82 million Instacart purchase lines from 206,209 shoppers. The order sequences are observed. Event times and demand bursts are simulated.
 
-To keep batch analytics and machine learning bounded without sacrificing catalog discovery, a chunked ingestion pipeline validates and writes partitioned Apache Iceberg 1.12.0 tables on HDFS using clustered sorted writers (one open columnar writer per task), while a two-stage batch ranker narrows 10.25 billion possible user--product pairs to at most 90 candidates per user ($\le$18.56 million pairs) and fuses ten historical, implicit collaborative (ALS), and co-purchase graph (GraphFrames PageRank) features. On the 131,209-user held-out split, the fused ranker reaches $\text{NDCG@10} = 0.42200$ (+9.1\% over personal frequency), while ALS matches global popularity on unseen items across 226$\times$ more products. Physical-plan verification confirms that broadcasting small dimensions cuts join runtime 7.10$\times$ (eliminating 292.2 MB of fact shuffle and 433 MB of spill), Iceberg manifest statistics cut 7-day scan I/O 108.6$\times$, and explicit daemon caps plus backend RDD release complete all 9,170 batch tasks with zero failures inside 9.7 GiB peak RAM.
+The historical computation runs on Apache Spark over Iceberg tables stored in HDFS. Pairing products within baskets generates 238.43 million pairs. Scoring every product for every shopper would require 10.25 billion combinations. We restrict the more expensive ranking step to at most 90 candidates per shopper. On 131,209 held-out baskets, the resulting ranker achieved an NDCG@10 of 0.422, a 9.1\% improvement over personal purchase frequency.
 
-In the speed layer, Kafka offset-capped admission protects a chained RocksDB streaming pipeline that folds 30-second and 120-second signed ($+1/-1$) demand horizons into one stateful operator, quarantines malformed payloads to a dead-letter topic, and reconciles post-window cancellations via idempotent Iceberg \texttt{MERGE INTO} tombstones, \texttt{VERSION AS OF} time-travel, and small-file compaction. Online serving blends at most 40 candidates from staged, atomically promoted MongoDB collections via compound B-tree \texttt{IXSCAN} indexes, allowing live surges to shift rankings without retraining batch models.
+We measured data movement and execution time on a single four-core host with 15 GiB of RAM. Broadcasting the product catalog reduced the median join time from 16.12 s to 2.27 s with matching department totals. Grouping rows by day limited each writing task to one open file. Separate recovery experiments examined whether Spark recognised repeated purchases after a restart and whether a replicated file remained readable during a storage process outage.
+
+The live computation compares the latest 30 seconds of sales with a two-minute window. MongoDB makes the resulting trend list available alongside historical recommendations. At most 40 products enter the final ranking for a request. This design allows a change in demand to affect a list without retraining the personal model. The experiments establish feasibility on one host. The effect of live trends on purchases remains an open question.
 
 \medskip
 \noindent\textbf{Keywords:} Lambda architecture, Apache Iceberg, Apache Spark, Structured Streaming, RocksDB state store, event-time watermarks, collaborative filtering, GraphFrames, MongoDB indexing.
@@ -91,7 +93,6 @@ SKU & Stock-Keeping Unit (distinct catalog product) \\
 \clearpage
 
 \listoffigures
-\clearpage
 \listoftables
 \clearpage
 

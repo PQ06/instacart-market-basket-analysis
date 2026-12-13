@@ -8,7 +8,7 @@
 \node[live,text width=5.55cm,minimum height=0.90cm] (c1) at (10.50,5.52) {\textbf{HDFS + Iceberg 1.12:} clustered writer\\(1/task) \& 108.6$\times$ manifest pruning};
 
 \node[box,text width=3.55cm,minimum height=0.90cm] (w2) at (0,4.14) {\textbf{2. Feature \& KPI Joins}\\32.4M fact $\times$ catalog dims};
-\node[state,text width=4.45cm,minimum height=0.90cm] (h2) at (4.75,4.14) {292 MB fact shuffle\\\& 433 MB memory/disk spill};
+\node[state,text width=4.45cm,minimum height=0.90cm] (h2) at (4.75,4.14) {292 MB fact shuffle\\\& 30 MB disk spill};
 \node[live,text width=5.55cm,minimum height=0.90cm] (c2) at (10.50,4.14) {\textbf{Spark SQL:} Broadcast-Hash join\\(7.10$\times$ faster, 6.1 KB shuffle, 0 B spill)};
 
 \node[box,text width=3.55cm,minimum height=0.90cm] (w3) at (0,2.76) {\textbf{3. ALS, Graph \& Ranker}\\10.25B pairs \& 3.2M baskets};

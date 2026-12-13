@@ -103,5 +103,6 @@ All dataset, resource, model, streaming, and dashboard knobs live in [`config/pi
 | [`src/module4/`](src/module4/) | ALS, GraphFrames, 10-feature Stage-2 Ranker, hybrid serving, and FastAPI Control Room |
 | [`scripts/`](scripts/) | Live Compose orchestration, Playwright E2E, and Kubernetes automation |
 | [`deploy/`](deploy/) | Kubernetes manifests (`deploy/k8s/`) and dashboard Compose/requirements |
-| [`docs/`](docs/) | Presentation/report guides (`PresentationFlow.md`, `ReportFlow.md`, `Proposal.md`, `Guidelines.md`), LaTeX sources (`docs/latex/`), and curated evidence receipts (`docs/assets/`) |
+| [`docs/`](docs/) | [Presentation rehearsal guide](docs/PresentationScript.md), report manuscript, LaTeX sources and retained evidence |
+| [`output/`](output/) | [PowerPoint with speaker notes](output/presentation.pptx), [audience slides](output/pdf/presentation.pdf), and [printed report](output/pdf/report.pdf) |
 | [`tests/`](tests/) | Offline unit, API, Iceberg, Spark, and MongoDB verification suites |

@@ -5,7 +5,7 @@
 \node[box,text width=2.4cm] (events) at (0,-1.45) {\textbf{Synthetic feed}\\deterministic time\\controlled replay};
 \node[box,text width=2.6cm] (kafka) at (4,-1.45) {\textbf{Kafka log}\\events + offsets\\replay boundary};
 \node[box,text width=2.7cm] (stream) at (8.2,-1.45) {\textbf{Spark streaming}\\windows + dedup\\RocksDB checkpoint};
-\node[box,text width=2.8cm] (serve) at (12.7,0.1) {\textbf{MongoDB versions}\\complete source pairs\\live hybrid ranking};
+\node[box,text width=2.8cm] (serve) at (12.7,0.1) {\textbf{MongoDB versions}\\personal lists and\\store trends};
 \draw[flow] (raw)--(lake);\draw[flow] (lake)--(batch);
 \draw[flow] (raw)--(events);\draw[flow] (events)--(kafka);\draw[flow] (kafka)--(stream);
 \draw[->,thick,dashed,draw=orange] (kafka.north) -- node[right,font=\scriptsize,color=orange,align=left] {\texttt{MERGE INTO}\\tombstones} (lake.south);

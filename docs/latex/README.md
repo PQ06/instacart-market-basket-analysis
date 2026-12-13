@@ -1,12 +1,13 @@
-# Authoring and PDF build
+# Report build and presentation export
 
-The two Markdown manuscripts are the editing source. Pandoc exports native LaTeX; the deck uses Beamer. TikZ figures are editable LaTeX and the charts are vector PDFs regenerated from retained numerical receipts. This build starts no Docker, Spark, Kafka or Kubernetes services.
+The report manuscript is edited in Markdown and exported to LaTeX. TikZ figures are editable LaTeX and the charts are vector PDFs regenerated from retained numerical receipts. The report build starts no Docker, Spark, Kafka or Kubernetes services.
 
 ## Deliverables
 
-- [Audience deck](../../output/pdf/presentation.pdf): visual argument with supporting backup slides. Speaker notes remain in the Beamer source.
+- [Editable PowerPoint deck](../../output/presentation.pptx) with a speaker note on each slide.
+- [Audience deck](../../output/pdf/presentation.pdf) exported from PowerPoint as slides only.
 - [Printed report](../../output/pdf/report.pdf): full explanation, definitions, experiment controls, limitations and optimization ledger.
-- [Beamer source](presentation.tex) and [report source](report.tex): generated exports; edit the Markdown then rebuild to avoid drift.
+- [Report LaTeX](report.tex) is generated from [ReportFlow.md](../ReportFlow.md). The earlier [Beamer source](presentation.tex) and [PresentationFlow.md](../PresentationFlow.md) remain available for reference.
 
 ## Content division
 
@@ -17,13 +18,11 @@ The two Markdown manuscripts are the editing source. Pandoc exports native LaTeX
 | Demo | Test a stated before/after proposition on observable state | Source details and lengthy setup remain in the runbook/report |
 | Report | Stand alone in print with exact logic, scope, equations and limitations | It need not copy every demo action as a narrative |
 
-There are exactly two PDF deliverables. The English speaking script and demo checks stay in `PresentationFlow.md` notes and in the native Beamer source.
+Edit the presentation and its notes in PowerPoint. To refresh the audience copy, export the deck to `output/pdf/presentation.pdf` with the publishing option set to Slides. The [plain-text rehearsal guide](../PresentationScript.md) follows the published slide order.
 
-The full deck is an argument draft, not a committed duration. Choose the final spoken path after reviewing content. Keep every selected result's scope caption. The worked history is illustrative; the data profile is measured; pair expansion and cache curves are derived; the October runtime charts are historical. Kubernetes success is team-reported, with the original receipt unavailable among inspected authoring materials.
+## Rebuild the report
 
-## Rebuild
-
-Install Python with `matplotlib`, Pandoc, and a TeX distribution providing `pdflatex`, Beamer, TikZ, Latin Modern and the usual Pandoc LaTeX packages. The analysis script additionally uses the repository's NumPy, PyArrow and PyYAML dependencies. Pipeline/runtime dependencies are unchanged.
+Install Python with `matplotlib`, Pandoc, and a TeX distribution providing `pdflatex`, TikZ, Latin Modern and the usual Pandoc LaTeX packages. The analysis script additionally uses the repository's NumPy, PyArrow and PyYAML dependencies. Pipeline/runtime dependencies are unchanged.
 
 From the repository root:
 
@@ -31,7 +30,7 @@ From the repository root:
 python scripts/docs/build_documents.py
 ```
 
-If Pandoc is not on PATH, pass `--pandoc /path/to/pandoc` or set `PANDOC`. The script generates charts, exports LaTeX and runs BibTeX for academic citations and compiles each document with three LaTeX passes for the table of contents and cross-references. It uses the compact retained receipts, so the full dataset is not required to rebuild the PDFs.
+If Pandoc is not on PATH, pass `--pandoc /path/to/pandoc` or set `PANDOC`. The script generates charts, exports LaTeX, runs BibTeX and compiles the report with three LaTeX passes for the table of contents and cross-references. It uses retained receipts, so the full dataset is not required for the build.
 
 To explicitly refresh the descriptive dataset figures from the six existing cleaned Parquet files:
 

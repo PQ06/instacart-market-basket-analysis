@@ -1,14 +1,14 @@
 \begin{tikzpicture}[font=\sffamily\footnotesize]
-\node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.35,3.55) {Sort-Merge Plan (16.12\,s, 292.2\,MB shuffle, 433\,MB spill)};
+\node[font=\sffamily\footnotesize\bfseries,color=orange,anchor=west] at (-1.35,3.68) {Sort-Merge Plan (16.12\,s, 292.2\,MB shuffle, 30\,MB disk spill)};
 \node[box,text width=2.3cm,minimum height=0.92cm] (s1) at (0,2.65) {BatchScan\\(32.43M rows)};
 \node[state,text width=2.5cm,minimum height=0.92cm] (s2) at (3.25,2.65) {Exchange + Sort\\(Both sides)};
-\node[state,text width=3.1cm,minimum height=0.92cm] (s3) at (6.95,2.65) {SortMergeJoin\\403\,MB mem + 30\,MB disk};
+\node[state,text width=3.1cm,minimum height=0.92cm] (s3) at (6.95,2.65) {SortMergeJoin\\403\,MB in memory\\30\,MB on disk};
 \node[box,text width=2.4cm,minimum height=0.92cm] (s4) at (10.6,2.65) {Agg / Output\\464\,ms GC};
 \draw[flow,draw=orange] (s1.east)--(s2.west);
 \draw[flow,draw=orange] (s2.east)--(s3.west);
 \draw[flow,draw=orange] (s3.east)--(s4.west);
 
-\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.35,1.68) {Broadcast-Hash Plan (2.27\,s, 7.10$\times$ faster, 6.1\,KB shuffle, 0\,B spill)};
+\node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.35,1.60) {Broadcast-Hash Plan (2.27\,s, 7.10$\times$ faster, 6.1\,KB shuffle, 0\,B spill)};
 \node[live,text width=2.3cm,minimum height=0.92cm] (b1) at (0,0.6) {BatchScan\\(32.43M rows)};
 \node[live,text width=2.5cm,minimum height=0.92cm] (b2) at (3.25,0.6) {BroadcastDim\\(49.7K SKUs)};
 \node[live,text width=3.1cm,minimum height=0.92cm] (b3) at (6.95,0.6) {BroadcastHashJoin\\6.1\,KB shuffle, 0\,B spill};
