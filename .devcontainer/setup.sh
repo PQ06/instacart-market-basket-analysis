@@ -18,6 +18,8 @@ if [ "$tmp_dev" != "$root_dev" ] && [ "$tmp_avail_kb" -gt $((root_avail_kb * 2))
    && [ ! -f /etc/docker/daemon.json ] \
    && [ -z "$(sudo ls -A /var/lib/docker/containers 2>/dev/null || true)" ]; then
   sudo mkdir -p /etc/docker /tmp/docker-data
+  sudo chmod 0710 /tmp/docker-data
+  sudo python3 -c "import os; [os.removexattr('/tmp/docker-data', a) for a in ('system.posix_acl_default', 'system.posix_acl_access') if a in os.listxattr('/tmp/docker-data')]"
   printf '{"data-root": "/tmp/docker-data"}\n' | sudo tee /etc/docker/daemon.json >/dev/null
   if [ -x /usr/local/share/docker-init.sh ]; then
     sudo pkill -x dockerd || true
