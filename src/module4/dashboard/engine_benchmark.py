@@ -361,11 +361,12 @@ class EngineBenchmarkRunner:
                         elapsed = time.monotonic() - started
                         with self._lock:
                             engine.current_rss_mib = total
-                            engine.peak_rss_mib = max(engine.peak_rss_mib or 0.0, total)
                             engine.elapsed_seconds = elapsed
-                            if name == "spark":
-                                engine.driver_rss_mib = resident
-                                engine.executor_rss_mib = worker_rss
+                            if total >= (engine.peak_rss_mib or 0.0):
+                                engine.peak_rss_mib = total
+                                if name == "spark":
+                                    engine.driver_rss_mib = resident
+                                    engine.executor_rss_mib = worker_rss
                         if total > self._config.memory_limit_mib:
                             raise RuntimeError(f"Sampled RSS exceeded {self._config.memory_limit_mib} MiB budget")
                         if elapsed > self._config.timeout_seconds:

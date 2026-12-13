@@ -1205,10 +1205,11 @@
           const logDrawer = maintRes?.logs?.length
             ? `<details class="evidence-details"><summary>Maintenance execution log</summary><pre class="crash-log" style="margin-top:0.4rem;">${esc(maintRes.logs.join("\n"))}</pre></details>`
             : "";
+          const compacted = cmp && Number(cmp.after_data_files) < Number(cmp.before_data_files);
           syncBox.innerHTML = `
             <div class="verdict-grid">
-              <div class="verdict-card ok"><span>Incremental Merge</span><strong>+${fmtNum(sync?.purchases_synced)} buys / -${fmtNum(sync?.cancellations_applied)} cancels</strong></div>
-              <div class="verdict-card ok"><span>File Compaction</span><strong>${fmtNum(cmp?.before_data_files)} → ${fmtNum(cmp?.after_data_files)} file(s)</strong></div>
+              <div class="verdict-card ok"><span>Incremental Merge</span><strong>+${fmtNum(sync?.purchases_synced)} purchases · ${fmtNum(sync?.cancellations_applied)} cancel tombstones</strong></div>
+              <div class="verdict-card ${compacted ? "ok" : ""}"><span>File Compaction</span><strong>${fmtNum(cmp?.before_data_files)} → ${fmtNum(cmp?.after_data_files)} file(s)${compacted ? "" : " (already compact)"}</strong></div>
               <div class="verdict-card"><span>Kafka Rows Scanned</span><strong>${fmtNum(sync?.kafka_rows_scanned)} (${sync?.incremental ? "incremental" : "full"})</strong></div>
             </div>
             ${ttHtml}${logDrawer}`;
@@ -1829,7 +1830,7 @@
       state.alsEval = alsEval;
 
       $("model-pill").textContent = cat.active_graph_version ? `Graph: ${cat.active_graph_version}` : "Graph: —";
-      if (cat.spark_master_ui_url && $("spark-ui-link")) {
+      if (cat.spark_master_ui_url && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(cat.spark_master_ui_url) && $("spark-ui-link")) {
         $("spark-ui-link").href = cat.spark_master_ui_url;
         $("spark-ui-link").classList.remove("hidden");
       }
