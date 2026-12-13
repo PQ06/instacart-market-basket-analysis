@@ -12,6 +12,8 @@ Consider a shopper who orders milk every week. On a hot afternoon, sudden store-
 
 At serving time, the system returns up to 20 products per user. A batch pipeline scores personal relevance using historical orders up to a fixed cutoff, while a streaming pipeline tracks recent net demand over completed event-time windows. A request can therefore reflect a newer demand window while keeping the personal model and product graph unchanged. A purchase by a previously unseen user contributes immediately to aggregate store demand, yet it supplies no personal history until a subsequent batch run incorporates it and publishes a new personal generation.
 
+Framed through the Big Data 5Vs, **volume** comes from 33.82M historical order lines and 238.43M raw co-purchase pairs; **variety** spans six relational tables and JSON event payloads; **velocity** arises from controlled replay and 3.3$\times$ demand bursts; **veracity** is enforced through fail-fast preflight validation, dead-letter quarantine, and cancellation tombstones; and **value** is delivered as low-latency personalized and trend-aware top-20 lists.
+
 Three engineering questions guide our design and evaluation:
 
 1. **Bounded intermediate work:** How much intermediate data does a 20-item grocery recommendation require at 33.82M rows, and which storage, partitioning, and physical-plan decisions shrink that work without altering the result?
@@ -25,7 +27,9 @@ Three engineering questions guide our design and evaluation:
 \label{fig:two-clocks}
 \end{figure}
 
-## Why Lambda + Iceberg Instead of Pure Kappa or Plain Parquet
+## Background, Related Work, and Architectural Rationale
+
+Online grocery recommendation combines complementary signals studied across recommender systems and distributed data engineering. Global popularity supplies a low-cost backfill, whereas personal purchase frequency captures strong repeat habits. Implicit-feedback Alternating Least Squares (ALS) factorizes sparse user--item interactions by separating binary preference from observation confidence \citep{hu2008}, while co-purchase graphs and stationary PageRank capture catalog topology across baskets \citep{dave2016}. On the systems side, Lambda architectures separate immutable historical batch computation from low-latency stream aggregation \citep{marz2015}, whereas Kappa architectures replay all state from a single durable log. Apache Spark unifies distributed SQL optimization and event-time Structured Streaming \citep{armbrust2015,armbrust2018,sparkguide}; HDFS provides distributed block storage; Parquet provides columnar compression; Apache Iceberg adds snapshot isolation and manifest-level file metadata \citep{icebergwrites}; Kafka decouples producers from consumers; and MongoDB serves indexed document reads.
 
 A natural architectural question is why this system pairs a Lambda architecture \citep{marz2015} with Apache Iceberg \citep{icebergwrites} instead of collapsing everything into a single streaming-only Kappa pipeline or keeping plain Parquet directories on HDFS.
 
@@ -145,7 +149,7 @@ Two modeling design decisions directly reflect distributed systems constraints:
 
 ## Lambda + Iceberg Architecture and Exact 15 GiB Memory Accounting
 
-Figure \ref{fig:arch} illustrates the complete Lambda and Apache Iceberg 1.12.0 architecture. Cleaned relational tables and deterministic replay feeds land on HDFS under a Hadoop-backed Iceberg catalog. Spark batch jobs \citep{armbrust2015} compute prior product, department, user, and hour-of-day KPIs (verifying exact prior-only pivot and unpivot row-count parity across all 32,434,489 prior lines), materialize reusable user features back into Iceberg, fit ALS, GraphFrames PageRank \citep{dave2016}, and the Stage-2 logistic ranker, and publish validated snapshots to MongoDB. In parallel, Kafka ingests purchase and cancellation events for Spark Structured Streaming \citep{armbrust2018,sparkguide} and incremental Iceberg reconciliation.
+Figure \ref{fig:arch} illustrates the complete Lambda and Apache Iceberg 1.12.0 architecture. Cleaned relational tables and deterministic replay feeds land on HDFS under a Hadoop-backed Iceberg catalog. Spark batch jobs \citep{armbrust2015} compute prior product, department, user, and hour-of-day KPIs (verifying exact prior-only 24-hour department pivot and unpivot row-count parity across all 32,434,489 prior lines, alongside 7-day rolling department aggregations over ordinal days $d-6$ through $d$), materialize reusable user features back into Iceberg, fit ALS, GraphFrames PageRank \citep{dave2016}, and the Stage-2 logistic ranker, and publish validated snapshots to MongoDB. Preserving strict entity grains across every join (order--product facts, user aggregates, user--product candidates, and product-level PageRank) prevents silent join fanout and distorted denominators. In parallel, Kafka ingests purchase and cancellation events for Spark Structured Streaming \citep{armbrust2018,sparkguide} and incremental Iceberg reconciliation.
 
 \begin{figure}[htbp]
 \centering
