@@ -273,7 +273,7 @@ choice that follows.}
   blending.
 \item
   \textbf{15 GiB zero-swap host:} Lambda separates 10-pass batch
-  snapshots from bounded streaming state inside \textbf{8.375 GiB}
+  snapshots from bounded streaming state inside \textbf{8.875 GiB}
   nominal caps.
 \end{itemize}
 
@@ -324,7 +324,7 @@ failure mode.}
 \toprule
 \textbf{Lakehouse Layer} & \textbf{Role in System 1} & \textbf{Engineering Benefit} \\
 \midrule
-\textbf{HDFS}\newline NameNode + DataNode & Distributed block filesystem (2 $\times$ 512 MiB heaps) & Shared durable storage for raw Parquet, Iceberg tables, and Spark stage cuts \\
+\textbf{HDFS (\texttt{RF=2})}\newline NameNode + 2 DataNodes & Replicated block filesystem (3 $\times$ 512 MiB; 1 s heartbeats) & Survives a live DataNode kill with byte-identical reads (\texttt{RF=3} in multi-rack prod) \\
 \textbf{Apache Parquet}\newline Columnar data files & Typed narrow schemas (int8/16/32, float32) & High columnar compression and column pruning on analytical scans \\
 \textbf{Apache Iceberg 1.12}\newline Table format & Avro manifests, snapshots \& \texttt{HadoopCatalog} & File-level min/max pruning, atomic \texttt{MERGE INTO}, time-travel \& compaction \\
 \textbf{Apache Spark 3.5.5}\newline Compute engine & Unified batch SQL, MLlib, GraphFrames \& streaming & Reads and writes Iceberg tables in parallel across 2 $\times$ 1,536 MiB executors \\
@@ -531,13 +531,43 @@ IXSCAN}
   workloads.
 \end{itemize}
 
-\note{To complete System 1, MongoDB serves precomputed batch snapshots
-and live trend bundles without ever invoking Spark online. Batch writes
-all 4.12 million recommendations into an isolated staging collection in
-5,000-document chunks, builds and validates the compound B-tree indexes,
-promotes the collection via an atomic rename under a publication lease,
-and flips a readiness gate. At request time, every query uses an indexed
-IXSCAN rather than scanning the collection.}
+\note{To complete System 1's serving store, MongoDB serves precomputed
+batch snapshots and live trend bundles without ever invoking Spark
+online. Batch writes all 4.12 million recommendations into an isolated
+staging collection in 5,000-document chunks, builds and validates the
+compound B-tree indexes, promotes the collection via an atomic rename
+under a publication lease, and flips a readiness gate. At request time,
+every query uses an indexed IXSCAN rather than scanning the collection.}
+\end{frame}
+
+\begin{frame}{System stability: six independent durability boundaries}
+\protect\phantomsection\label{system-stability-six-independent-durability-boundaries}
+\phase{3A · System 1: Storage, query \& stream}
+\begingroup\footnotesize
+\renewcommand{\arraystretch}{1.16}
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.37\linewidth}@{}}
+\toprule
+\textbf{Stability Layer} & \textbf{Mechanism} & \textbf{Verified Guarantee} \\
+\midrule
+\textbf{HDFS Replication} & 2 DataNodes (\texttt{RF=2}), stale-node avoidance & Survives DataNode kill; byte-identical \texttt{SHA-256} read \\
+\textbf{Process / Pod Restart} & Container recreated with a new process ID & Does \textbf{not} prove stream checkpoint continuity \\
+\textbf{Spark Checkpoint} & Committed Kafka offsets + RocksDB state & Same query continues (520 unique, 20 dupes ignored) \\
+\textbf{Kafka DLQ} & Driver re-reads corrupt payload offset range & Documented at-most-once if driver crashes mid-batch \\
+\textbf{Iceberg Lakehouse} & ACID snapshots + cancel tombstones & Idempotent \texttt{MERGE INTO} converges safely on replay \\
+\textbf{MongoDB Serving} & Validated staged collection + readiness flag & Atomic collection rename with no partial reads \\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+\note{Putting System 1's reliability together: we never claim a
+container restart equals end-to-end fault tolerance. Instead, six
+independent layers each protect one concrete failure mode: HDFS RF=2
+survives a DataNode kill, Spark checkpoints recover streaming
+deduplication, Kafka DLQ quarantines corrupt JSON, Iceberg MERGE INTO
+guarantees idempotent historical reconciliation, and atomic MongoDB
+swaps prevent partial serving reads.}
 \end{frame}
 
 \begin{frame}{Behavior prediction: candidate bounding, ALS \& graph}
@@ -688,9 +718,10 @@ discovery value.}
   records, \textbf{400} cancel pairs, a \textbf{12.2K} burst, and a
   \textbf{kill-restart} (same query continues, 20 replays ignored).
 \item
-  \textbf{Tab 3 · Lakehouse ACID:} Sync Kafka into Iceberg, inspect
-  \textbf{\texttt{VERSION\ AS\ OF}} cancel tombstones, and run
-  \textbf{small-file compaction}.
+  \textbf{Tab 3 · Lakehouse \& Storage:} Sync Kafka into Iceberg,
+  inspect \textbf{\texttt{VERSION\ AS\ OF}} cancel tombstones, compact
+  files, and run the \textbf{HDFS \texttt{RF=2} DataNode kill/read
+  failover drill}.
 \item
   \textbf{Tab 4 · Lambda Serving:} Run the 30-call MongoDB
   \textbf{\texttt{IXSCAN}} check and inject a \textbf{+1,000} surge to
@@ -752,17 +783,17 @@ welcome your questions.}
 \begingroup\footnotesize
 \renewcommand{\arraystretch}{1.15}
 \begin{center}
-\begin{tabular}{@{}lr>{\raggedright\arraybackslash}p{0.48\linewidth}@{}}
+\begin{tabular}{@{}lr>{\raggedright\arraybackslash}p{0.44\linewidth}@{}}
 \toprule
 \textbf{Container / workload} & \textbf{Nominal cap} & \textbf{Memory boundary}\\
 \midrule
 Kafka KRaft broker & 512 MiB & Bounded heap + 24 h / 2 GiB log retention\\
-HDFS NameNode + DataNode & 1,024 MiB & $2 \times 512$ MiB heaps for blocks \& Iceberg metadata\\
+HDFS NameNode + 2 DataNodes & 1,536 MiB & $3 \times 512$ MiB heaps (\texttt{RF=2} replication \& 1 s heartbeats)\\
 Spark Master + 2 Workers & 1,152 MiB & $3 \times 384$ MiB daemons ($2 \times 3{,}584$ MiB slots)\\
 MongoDB 7.0 WiredTiger & 1,536 MiB & Explicit 1.5 GiB WiredTiger cache ceiling\\
 Active Batch Spark job & 4,352 MiB & 1,280 MiB driver + $2 \times 1{,}536$ MiB executors\\
 \midrule
-\textbf{Total nominal $\rightarrow$ peak RSS} & \textbf{8.375 $\rightarrow$ 9.7 GiB} & \textbf{+1.3 GiB metaspace / Python / OS page cache (0 OOMs)}\\
+\textbf{Total nominal $\rightarrow$ peak RSS} & \textbf{8.875 $\rightarrow$ 9.7 GiB} & \textbf{+0.8 GiB metaspace / Python / OS page cache (0 OOMs)}\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -811,27 +842,6 @@ proxy; live trend lift requires online causal testing.
 The held-out evaluation split (\textbf{1.38M} rows, \textbf{131,209}
 users) is never touched during feature extraction, ALS, graph, or ranker
 training.
-\end{frame}
-
-\begin{frame}{Five independent fault boundaries}
-\protect\phantomsection\label{five-independent-fault-boundaries}
-\phase{Appendix · Reference}
-\begingroup\footnotesize
-\renewcommand{\arraystretch}{1.25}
-\begin{center}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.37\linewidth}@{}}
-\toprule
-\textbf{Fault Boundary} & \textbf{Recovery Mechanism} & \textbf{Verified Guarantee} \\
-\midrule
-\textbf{Process / Pod Restart} & Container recreated with a new process ID & Does \textbf{not} prove stream checkpoint continuity \\
-\textbf{Spark Checkpoint} & Committed Kafka offsets + RocksDB state & Same query continues (520 unique, 20 duplicates ignored) \\
-\textbf{Kafka DLQ Quarantine} & Driver re-reads corrupt payload offset range & Documented at-most-once if driver crashes mid-batch \\
-\textbf{Iceberg Lakehouse} & ACID snapshots + cancel tombstones & Idempotent \texttt{MERGE INTO} converges safely on replay \\
-\textbf{MongoDB Serving} & Validated staged collection + readiness flag & Atomic collection rename with no partial reads \\
-\bottomrule
-\end{tabular}
-\end{center}
-\endgroup
 \end{frame}
 
 \begin{frame}{Single-host Kubernetes deployment topology}
