@@ -24,12 +24,13 @@ FIGURES = DOCS / "latex" / "figures"
 OUTPUT = ROOT / "output" / "pdf"
 NAVY = "#183149"
 TEAL = "#087E8B"
+ORANGE = "#BD591C"
 
 
 def charts() -> None:
     receipt = json.loads((DOCS / "assets/current-hardening-2026-10-03.json").read_text())
     values = receipt["benchmarks"]
-    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 12,
+    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 15,
                          "text.color": NAVY, "axes.labelcolor": NAVY,
                          "xtick.color": NAVY, "ytick.color": NAVY,
                          "pdf.fonttype": 42})
@@ -59,14 +60,19 @@ def charts() -> None:
     uncached = values["uncached_median_seconds"]
     build = values["cache_materialization_median_seconds"]
     reuse = values["cached_reuse_median_seconds"]
-    fig, ax = plt.subplots(figsize=(10, 3.65))
-    ax.plot(uses, [n * uncached for n in uses], "-", color=NAVY, label="Recompute each result")
-    ax.plot(uses, [build + (n - 1) * reuse for n in uses], "-", color=TEAL, label="Build once, then reuse")
+    fig, ax = plt.subplots(figsize=(10, 4.05))
+    ax.plot(uses, [n * uncached for n in uses], "-", color=NAVY, linewidth=2.2, label="Recompute each result")
+    ax.plot(uses, [build + (n - 1) * reuse for n in uses], "-", color=TEAL, linewidth=2.2, label="Build once, then reuse")
+    breakeven_y = build + reuse
+    ax.axvline(2, linestyle=":", color=ORANGE, linewidth=1.4, alpha=0.8)
+    ax.scatter([2], [breakeven_y], color=ORANGE, s=70, zorder=4)
+    ax.annotate("Break-even: 2 uses", xy=(2, breakeven_y), xytext=(2.5, 4.6),
+                arrowprops={"arrowstyle": "-", "color": ORANGE}, color=ORANGE, fontsize=14, fontweight="bold")
     ax.set(xlabel="Number of identical uses", ylabel="Modeled total time (seconds)",
            xticks=uses, ylim=(0, 14))
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(alpha=0.15)
-    ax.legend(frameon=False, loc="upper left")
+    ax.legend(frameon=False, loc="upper left", fontsize=14)
     fig.tight_layout(pad=1.2)
     fig.savefig(FIGURES / "cache.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
@@ -79,16 +85,16 @@ def charts() -> None:
     fig, ax = plt.subplots(figsize=(10, 3.9))
     ax.plot(x, y, color=TEAL, linewidth=2.5)
     ax.plot([0, 100], [0, 100], linestyle="--", color="#9ca8b0", label="Equal purchases per product")
-    ax.scatter([1, 10], [y[1], y[10]], color=NAVY, zorder=3)
-    ax.annotate(f"Top 1%: {y[1]:.1f}% of purchases", xy=(1, y[1]), xytext=(24, 30),
-                arrowprops={"arrowstyle": "-", "color": NAVY}, color=NAVY)
-    ax.annotate(f"Top 10%: {y[10]:.1f}%", xy=(10, y[10]), xytext=(28, 70),
-                arrowprops={"arrowstyle": "-", "color": NAVY}, color=NAVY)
+    ax.scatter([1, 10], [y[1], y[10]], color=ORANGE, s=65, zorder=4)
+    ax.annotate(f"Top 1%: {y[1]:.1f}% of purchases", xy=(1, y[1]), xytext=(16, 54),
+                arrowprops={"arrowstyle": "-", "color": ORANGE}, color=NAVY, fontsize=14.5, fontweight="bold")
+    ax.annotate(f"Top 10%: {y[10]:.1f}%", xy=(10, y[10]), xytext=(28, 76),
+                arrowprops={"arrowstyle": "-", "color": ORANGE}, color=NAVY, fontsize=14.5, fontweight="bold")
     ax.set(xlabel="Catalog products included, ranked by purchase count (%)",
            ylabel="Cumulative prior purchases (%)", xlim=(0, 100), ylim=(0, 102))
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(alpha=0.15)
-    ax.legend(frameon=False, loc="lower right", fontsize=10)
+    ax.legend(frameon=False, loc="lower right", fontsize=14)
     fig.tight_layout(pad=1.1)
     fig.savefig(FIGURES / "product-concentration.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
@@ -97,15 +103,18 @@ def charts() -> None:
     x = list(range(len(groups)))
     row_share = [g["item_rows"] / profile["prior_rows"] * 100 for g in groups]
     pair_share = [g["pair_occurrences"] / profile["pair_occurrences_before_edge_aggregation"] * 100 for g in groups]
-    fig, ax = plt.subplots(figsize=(10, 3.9))
+    pair_colors = [TEAL] * (len(groups) - 2) + [ORANGE, ORANGE]
+    fig, ax = plt.subplots(figsize=(10, 3.95))
     ax.bar([v - 0.19 for v in x], row_share, width=0.36, color=NAVY, label="Item-row share")
-    ax.bar([v + 0.19 for v in x], pair_share, width=0.36, color=TEAL, label="Pair-occurrence share")
+    ax.bar([v + 0.19 for v in x], pair_share, width=0.36, color=pair_colors, label="Pair-occurrence share (orange: >20 items)")
+    ax.annotate("Baskets >20: 9.4% orders -> 47.7% pairs", xy=(3.19, pair_share[-2]), xytext=(1.55, 47.0),
+                arrowprops={"arrowstyle": "->", "color": ORANGE, "lw": 1.6}, color=ORANGE, fontsize=13.5, fontweight="bold")
     ax.set(xticks=x, xticklabels=[g["basket_size"] for g in groups],
-           xlabel="Distinct products in a prior basket", ylabel="Share of total (%)", ylim=(0, 50))
+           xlabel="Distinct products in a prior basket", ylabel="Share of total (%)", ylim=(0, 54))
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="y", alpha=0.15)
     ax.set_axisbelow(True)
-    ax.legend(frameon=False, loc="upper left", fontsize=11)
+    ax.legend(frameon=False, loc="upper left", fontsize=14)
     fig.tight_layout(pad=1.1)
     fig.savefig(FIGURES / "basket-expansion.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
@@ -118,7 +127,7 @@ def charts() -> None:
         ax.hlines(y_pos, 1, 10, color="#c8d2da", linewidth=1.4)
         ax.scatter(orders, [y_pos] * len(orders), s=[300 * w for w in weights], color=color, zorder=3)
         ax.text(10.4, y_pos, f"Raw {sum(weights):.3f}\nNormalized {sum(weights) / maximum:.3f}",
-                va="center", fontsize=12)
+                va="center", fontsize=13)
     ax.set(yticks=[1, 0], yticklabels=[row[0] for row in histories], xticks=list(range(1, 11)),
            xlim=(.5, 12.4), ylim=(-.65, 1.65), xlabel="Observed order number (latest order = 10)")
     ax.spines[["top", "right", "left"]].set_visible(False)
@@ -137,10 +146,10 @@ def charts() -> None:
         ax.eventplot(events, lineoffsets=.62, linelengths=.27, linewidths=2, colors=TEAL)
         velocity = short * 4 / 21 * math.log1p(short)
         ax.text(.5, .16, f"Long count = 20; short count = {short}\nRaw concentration = {velocity:.3f}",
-                transform=ax.transAxes, ha="center", fontsize=12)
+                transform=ax.transAxes, ha="center", fontsize=13)
         ax.set(title=label, xlim=(-120, 0), ylim=(0, 1), yticks=[], xticks=[-120, -90, -60, -30, 0])
         ax.spines[["top", "right", "left"]].set_visible(False)
-    fig.supxlabel("Event time relative to window end (seconds); shaded area is the latest 30 seconds", fontsize=11)
+    fig.supxlabel("Event time relative to window end (seconds); shaded area is the latest 30 seconds", fontsize=13)
     fig.tight_layout(pad=1.1)
     fig.savefig(FIGURES / "demand-patterns.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
@@ -164,10 +173,37 @@ def charts() -> None:
     axes[1].set(xlabel="Distinct products at K=10 (log scale)", xscale="log", xlim=(1, 130_000))
     axes[1].set_xticks([10, 100, 1000, 10_000], ["10", "100", "1k", "10k"])
     for y_pos, quality, count in zip([2, 1, 0], scores, coverage, strict=True):
-        axes[0].text(quality + .009, y_pos, f"{quality:.3f}", va="center", fontsize=11)
-        axes[1].text(count * 1.2, y_pos, f"{count:,}", va="center", fontsize=11)
+        axes[0].text(quality + .009, y_pos, f"{quality:.3f}", va="center", fontsize=13)
+        axes[1].text(count * 1.2, y_pos, f"{count:,}", va="center", fontsize=13)
     fig.tight_layout(pad=1.2)
     fig.savefig(FIGURES / "baselines.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
+    plt.close(fig)
+
+    sub = evaluation["history_subgroups"]
+    reord = [sub["reordered"]["metrics"][name]["10"]["ndcg_at_k"] for name in models]
+    new_u = [sub["new_to_user"]["metrics"][name]["10"]["ndcg_at_k"] for name in models]
+    fig, axes = plt.subplots(1, 2, figsize=(10.6, 3.65), sharey=True)
+    axes[0].barh([2, 1, 0], reord, color=["#8c9ba7", NAVY, TEAL], height=.53)
+    axes[0].set(title="Reordered (122.6K users)", xlabel="NDCG@10", xlim=(0, .60))
+    axes[0].title.set_fontsize(13.5)
+    axes[0].set_yticks([2, 1, 0], labels)
+    axes[1].barh([2, 1, 0], new_u, color=["#8c9ba7", ORANGE, TEAL], height=.53)
+    axes[1].set(title="New-to-user (107.0K users)", xlabel="NDCG@10", xlim=(0, .038))
+    axes[1].title.set_fontsize(13.5)
+    for ax in axes:
+        ax.spines[["top", "right", "left"]].set_visible(False)
+        ax.tick_params(axis="y", length=0, pad=10)
+        ax.grid(axis="x", alpha=.15)
+        ax.set_axisbelow(True)
+    for y_pos, r_val, n_val in zip([2, 1, 0], reord, new_u, strict=True):
+        axes[0].text(r_val + .012, y_pos, f"{r_val:.3f}", va="center", fontsize=13)
+        axes[1].text(n_val + .0008, y_pos, f"{n_val:.4f}", va="center", fontsize=13,
+                     color=ORANGE if y_pos == 1 else NAVY, fontweight="bold" if y_pos == 1 else "normal")
+    axes[1].annotate("ALS beats Freq 44.1x\n(2,264 discovery SKUs)", xy=(new_u[1], 1), xytext=(0.0155, 0.22),
+                     arrowprops={"arrowstyle": "->", "color": ORANGE, "lw": 1.6},
+                     color=ORANGE, fontsize=12.5, fontweight="bold")
+    fig.tight_layout(pad=1.2, w_pad=2.8)
+    fig.savefig(FIGURES / "subgroups.pdf", bbox_inches="tight", metadata={"CreationDate": None, "ModDate": None})
     plt.close(fig)
 
 
@@ -182,10 +218,10 @@ def convert(pandoc: str, source: str, target: str, *, slides: bool = False) -> N
     if slides:
         command += ["--to=beamer", "--slide-level=2", "--include-in-header=latex/slides-header.tex"]
     else:
-        command += ["--to=latex", "--toc", "--toc-depth=1", "--number-sections",
+        command += ["--to=latex", "--toc", "--toc-depth=2", "--number-sections",
                     "--natbib", "--bibliography=latex/references.bib", "-V", "biblio-style=unsrtnat",
                     "-V", "natbiboptions=numbers,sort&compress", "-V", "documentclass=article",
-                    "-V", "papersize=a4", "-V", "fontsize=11pt", "-V", "geometry:margin=23mm",
+                    "-V", "papersize=a4", "-V", "fontsize=11pt", "-V", "geometry:margin=25mm",
                     "--include-in-header=latex/report-header.tex"]
     run(command)
 

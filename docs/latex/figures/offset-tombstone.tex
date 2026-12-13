@@ -1,0 +1,13 @@
+\begin{tikzpicture}[font=\sffamily\footnotesize]
+\node[box,minimum width=3.2cm,minimum height=0.95cm] (k1) at (0,1.2) {Kafka (\texttt{acks=all})\\Ordered replay by \texttt{user\_id}};
+\node[live,minimum width=4.1cm,minimum height=0.95cm] (m1) at (4.55,1.2) {Micro-batch \texttt{MERGE INTO}\\(cancel beats purchase)};
+\node[state,minimum width=3.8cm,minimum height=0.95cm] (t1) at (9.5,1.2) {Iceberg \texttt{live\_events}\\Cancel tombstone + offsets};
+\draw[flow] (k1.east)--(m1.west);
+\draw[flow] (m1.east)--(t1.west);
+
+\node[box,minimum width=3.2cm,minimum height=0.9cm] (p1) at (0,-0.2) {Batch Model + Graph\\(\texttt{toLocalIterator})};
+\node[live,minimum width=4.1cm,minimum height=0.9cm] (p2) at (4.55,-0.2) {Canonical \texttt{SHA-256} guard\\+ compatibility check};
+\node[state,minimum width=3.8cm,minimum height=0.9cm] (p3) at (9.5,-0.2) {MongoDB Pointer Flip\\Zero torn reads};
+\draw[flow] (p1.east)--(p2.west);
+\draw[flow] (p2.east)--(p3.west);
+\end{tikzpicture}

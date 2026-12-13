@@ -1,17 +1,22 @@
-\begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
-\node[font=\scriptsize,text=navy!70] at (0,2.3) {STATE OWNER};
-\node[font=\scriptsize,text=navy!70] at (4.8,2.3) {MECHANISM};
-\node[font=\scriptsize,text=navy!70] at (9.6,2.3) {OBSERVATION};
-\node[box,text width=2.5cm] (p) at (0,1.25) {Process availability};
-\node[box,text width=3cm] (pr) at (4.8,1.25) {Kubernetes recreates pods\\Persistent volumes};
-\node[box,text width=3cm] (po) at (9.6,1.25) {Ready process\\Required storage mounted};
-\node[live,text width=2.5cm] (q) at (0,-.5) {Query offsets + state};
-\node[live,text width=3cm] (qr) at (4.8,-.5) {Resume compatible\\Spark checkpoint};
-\node[live,text width=3cm] (qo) at (9.6,-.5) {Same query identity\\Expected replay suppression};
-\node[state,text width=2.5cm] (v) at (0,-2.25) {Serving visibility};
-\node[state,text width=3cm] (vr) at (4.8,-2.25) {Validate generation\\Promote active pointer};
-\node[state,text width=3cm] (vo) at (9.6,-2.25) {Complete compatible result\\Stable source identity};
-\draw[flow] (p)--(pr); \draw[flow] (pr)--(po);
-\draw[flow] (q)--(qr); \draw[flow] (qr)--(qo);
-\draw[flow,draw=orange] (v)--(vr); \draw[flow,draw=orange] (vr)--(vo);
+\begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{8.5}{10.5}\selectfont]
+\node[box,text width=2.8cm,minimum height=0.82cm] (p1) at (0,3.15) {Process / Pod\\Restart};
+\node[box,text width=4.0cm,minimum height=0.82cm] (p2) at (4.4,3.15) {Container recreated\\new process identity};
+\node[state,text width=4.0cm,minimum height=0.82cm] (p3) at (9.35,3.15) {Does NOT prove query\\checkpoint continuity};
+
+\node[box,text width=2.8cm,minimum height=0.82cm] (c1) at (0,2.1) {Spark Query\\Checkpoint};
+\node[live,text width=4.0cm,minimum height=0.82cm] (c2) at (4.4,2.1) {Committed Kafka offsets\\+ RocksDB state};
+\node[live,text width=4.0cm,minimum height=0.82cm] (c3) at (9.35,2.1) {Preserves \texttt{query\_id}\\(520 unique / 20 dedup)};
+
+\node[box,text width=2.8cm,minimum height=0.82cm] (i1) at (0,1.05) {Iceberg\\Lakehouse};
+\node[live,text width=4.0cm,minimum height=0.82cm] (i2) at (4.4,1.05) {ACID table snapshots\\+ cancel tombstones};
+\node[live,text width=4.0cm,minimum height=0.82cm] (i3) at (9.35,1.05) {Idempotent \texttt{MERGE INTO}\\converges on replay};
+
+\node[box,text width=2.8cm,minimum height=0.82cm] (s1) at (0,0.0) {Serving\\Store};
+\node[box,text width=4.0cm,minimum height=0.82cm] (s2) at (4.4,0.0) {Validated snapshot\\or versioned pointer};
+\node[state,text width=4.0cm,minimum height=0.82cm] (s3) at (9.35,0.0) {Zero torn reads;\\DLQ is at-most-once};
+
+\foreach \r in {p,c,i,s}{
+  \draw[flow] (\r1.east)--(\r2.west);
+  \draw[flow] (\r2.east)--(\r3.west);
+}
 \end{tikzpicture}

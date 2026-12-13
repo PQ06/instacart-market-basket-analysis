@@ -1,9 +1,9 @@
 \begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
-\node[box,text width=4.6cm] (q) at (0,0.9) {600 base + 60 duplicate copies\\Invalid, repeated and late input};
-\node[box,text width=4.6cm] (c) at (0,-0.9) {400 records: 199 action pairs\\+ 1 progress marker + 1 invalid};
-\node[live,text width=3.4cm] (st) at (5.0,0) {Spark + RocksDB\\Validate, deduplicate, aggregate};
-\node[state,text width=3.4cm] (wm) at (9.4,0) {Window visibility\\Check completed windows};
-\draw[flow] (q.east)|-(st.west);
-\draw[flow] (c.east)|-(st.west);
+\node[box,text width=4.6cm] (q) at (0,0.95) {Wave 1: 600 base + 60 dup\\Invalid, repeated and late input};
+\node[box,text width=4.6cm] (c) at (0,-0.95) {Wave 2: 199 purchase/cancel pairs\\+ 1 watermark marker + 1 invalid};
+\node[live,text width=3.4cm] (st) at (5.6,0) {Spark + RocksDB\\Validate, deduplicate,\\signed aggregate};
+\node[state,text width=3.4cm] (wm) at (10.1,0) {Pass Criteria\\DLQ $>$ 0 $\cdot$ 60 dedup\\net pair demand = 0};
+\draw[flow] (q.east)--++(0.55,0)|-(st.west);
+\draw[flow] (c.east)--++(0.55,0)|-(st.west);
 \draw[flow] (st)--(wm);
 \end{tikzpicture}

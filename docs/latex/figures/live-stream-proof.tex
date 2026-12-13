@@ -1,0 +1,18 @@
+\begin{tikzpicture}[font=\sffamily\footnotesize]
+\node[box,minimum width=3.1cm,minimum height=0.9cm] (a1) at (0,2.4) {\textbf{1. Quality \& DLQ}\\600 valid + 60 bad/dup};
+\node[live,minimum width=4.2cm,minimum height=0.9cm] (a2) at (4.45,2.4) {Schema gate + watermark\\dedup in RocksDB};
+\node[state,minimum width=4.0cm,minimum height=0.9cm] (a3) at (9.45,2.4) {Malformed $\rightarrow$ \texttt{events.dlq}\\Valid counts exact};
+
+\node[box,minimum width=3.1cm,minimum height=0.9cm] (b1) at (0,1.2) {\textbf{2. Cancel Symmetry}\\199 purchase + 199 cancel};
+\node[live,minimum width=4.2cm,minimum height=0.9cm] (b2) at (4.45,1.2) {Signed $+1/-1$ window\\\& Iceberg \texttt{MERGE} tombstone};
+\node[state,minimum width=4.0cm,minimum height=0.9cm] (b3) at (9.45,1.2) {Net count $= 0$; late purchase\\cannot resurrect line};
+
+\node[box,minimum width=3.1cm,minimum height=0.9cm] (c1) at (0,0.0) {\textbf{3. Burst \& Restart}\\12K+240 burst; kill at 20};
+\node[live,minimum width=4.2cm,minimum height=0.9cm] (c2) at (4.45,0.0) {3,000/5s cap drains lag;\\replay 20 + 500 new};
+\node[state,minimum width=4.0cm,minimum height=0.9cm] (c3) at (9.45,0.0) {Same \texttt{query\_id}, 520 unique\\(20 dedup), RocksDB evicted};
+
+\foreach \r in {a,b,c}{
+  \draw[flow] (\r1.east) -- (\r2.west);
+  \draw[flow] (\r2.east) -- (\r3.west);
+}
+\end{tikzpicture}

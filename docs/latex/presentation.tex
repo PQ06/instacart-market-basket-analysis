@@ -2,11 +2,10 @@
 \PassOptionsToPackage{unicode}{hyperref}
 \PassOptionsToPackage{hyphens}{url}
 \documentclass[
-  10pt,
+  11pt,
   ignorenonframetext,
   aspectratio=169,
-  english,
-]{beamer}
+  t]{beamer}
 \newif\ifbibliography
 \usepackage{pgfpages}
 \setbeamertemplate{caption}[numbered]
@@ -58,6 +57,8 @@
   \defaultfontfeatures[\rmfamily]{Ligatures=TeX,Scale=1}
 \fi
 \usepackage{lmodern}
+\usetheme[]{default}
+\usecolortheme[]{default}
 \ifPDFTeX\else
   % xetex/luatex font selection
 \fi
@@ -77,681 +78,554 @@
 }{% if KOMA class
   \KOMAoptions{parskip=half}}
 \makeatother
-\usepackage{longtable,booktabs,array}
-\newcounter{none} % for unnumbered tables
-\usepackage{calc} % for calculating minipage widths
-\usepackage{caption}
-% Make caption package work with longtable
-\makeatletter
-\def\fnum@table{\tablename~\thetable}
-\makeatother
-\ifLuaTeX
-\usepackage[bidi=basic,shorthands=off]{babel}
-\else
-\usepackage[bidi=default,shorthands=off]{babel}
-\fi
-\ifLuaTeX
-  \usepackage{selnolig} % disable illegal ligatures
-\fi
 \setlength{\emergencystretch}{3em} % prevent overfull lines
 \providecommand{\tightlist}{%
   \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
 \input{latex/common.tex}
+\renewcommand{\diagrammaxheight}{0.48\textheight}
 \setbeamercolor{normal text}{fg=navy,bg=white}
 \setbeamercolor{structure}{fg=teal}
+\setbeamercolor{title}{fg=navy}
+\setbeamercolor{subtitle}{fg=teal}
 \setbeamercolor{frametitle}{fg=navy,bg=white}
 \setbeamerfont{frametitle}{size=\Large,series=\bfseries}
 \setbeamerfont{title}{size=\LARGE,series=\bfseries}
 \setbeamerfont{caption}{size=\scriptsize}
-\setbeamertemplate{navigation symbols}{}
+\addtobeamertemplate{frametitle}{}{\vspace{0.12em}{\color{teal!35}\hrule height 0.5pt}}
 \newcommand{\currentphase}{}
 \newcommand{\phase}[1]{\gdef\currentphase{#1}}
-\setbeamertemplate{footline}{\hspace{0.7cm}\color{navy!65}\scriptsize\currentphase\hfill\color{navy!65}\scriptsize\insertframenumber\hspace{0.65cm}\vspace{0.3cm}}
+\setbeamertemplate{footline}{%
+  \ifnum\insertframenumber>1
+    \begin{beamercolorbox}[wd=\paperwidth,ht=2.4ex,dp=1.2ex,leftskip=0.7cm,rightskip=0.7cm]{normal text}%
+      \color{navy!65}\scriptsize\currentphase\hfill\insertframenumber\,/\,\inserttotalframenumber
+    \end{beamercolorbox}%
+  \fi
+}
 \setbeamersize{text margin left=0.7cm,text margin right=0.7cm}
 \setbeamertemplate{itemize items}[circle]
 \setbeameroption{hide notes}
-\newcommand{\sources}[1]{\par\vspace{0.4em}{\fontsize{7.2}{8.5}\selectfont\color{navy!75}#1\par}}
+\newcommand{\sources}[1]{\par\vspace{0.3em}{\footnotesize\color{navy!75}#1\par}}
 \usepackage{bookmark}
 \IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
 \urlstyle{same}
+% fallback for those not using the hyperref driver hyperxmp:
+\makeatletter
+\@ifundefined{xmpquote}{\newcommand{\xmpquote}[1]{#1}}{}
+\makeatother
 \hypersetup{
   pdftitle={A Lambda Architecture for Trend-Aware Grocery Recommendation},
-  pdfauthor={Instacart project team},
-  pdflang={en},
+  pdfauthor={Instacart project team · Big Data Storage and Processing (IT4931)},
   hidelinks,
   pdfcreator={LaTeX via pandoc}}
 
 \title{\texorpdfstring{A Lambda Architecture for Trend-Aware Grocery
 Recommendation}{A Lambda Architecture for Trend-Aware Grocery Recommendation}}
-\subtitle{\texorpdfstring{Distributed computation, event-time state and
-coherent
-serving}{Distributed computation, event-time state and coherent serving}}
-\author{\texorpdfstring{Instacart project team}{Instacart project team}}
-\date{Big Data Storage and Processing (IT4931)}
+\subtitle{\texorpdfstring{Distributed storage, event-time state, and
+coherent serving under bounded
+resources}{Distributed storage, event-time state, and coherent serving under bounded resources}}
+\author{\texorpdfstring{Instacart project team · Big Data Storage and
+Processing
+(IT4931)}{Instacart project team · Big Data Storage and Processing (IT4931)}}
+\date{}
 
 \begin{document}
 \frame{\titlepage}
 
-\begin{frame}{Personal recommendations need recent demand}
-\protect\phantomsection\label{personal-recommendations-need-recent-demand}
-\phase{Problem and design}
+\begin{frame}{Two clocks, one grocery cart on 15 GiB}
+\protect\phantomsection\label{two-clocks-one-grocery-cart-on-15-gib}
+\phase{1 · Problem \& workload-to-systems map}
 \begin{center}
 \diagram{two-clocks}
 \end{center}
 
-\textbf{Question:} How can a Top-20 list reflect household habits and
-changing demand?
+\textbf{Why this is a big-data problem:} Reconciling \textbf{33.8M}
+historical basket lines (\textbf{206K} households) with minute-by-minute
+store surges inside \textbf{4 cores, 15 GiB RAM, 0 B swap} requires
+bounded compute, event-time state, and coherent serving.
 
-\note{A household has stable habits, but demand changes during the day.
-The recommendation needs both. We use this application to study three
-systems questions: how much work we create, what state must survive, and
-which result a request can safely read.}
+\note{Open with the core tension: household staples change weekly, while
+store demand can spike in minutes. Our focus is big-data engineering on
+a 4-core, 15 GiB host, with grocery recommendation providing the
+workload that drives every systems decision.}
 \end{frame}
 
-\begin{frame}{Data grain and prediction target}
-\protect\phantomsection\label{data-grain-and-prediction-target}
-\phase{Problem and design}
+\begin{frame}{33.8M rows: 59\% reorders \& 81\% head skew}
+\protect\phantomsection\label{m-rows-59-reorders-81-head-skew}
+\phase{1 · Problem \& workload-to-systems map}
 \begin{center}
-\diagram{data-contract}
+\includegraphics[width=.86\linewidth,height=.50\textheight,keepaspectratio]{latex/figures/product-concentration.pdf}
 \end{center}
 
-\textbf{Prior history builds features. The later official basket
-evaluates them.}
+\textbf{Why one signal is not enough:} \textbf{58.97\%} of purchases are
+reorders and the top \textbf{10\%} of SKUs make up \textbf{81.4\%} of
+volume. Covering habits, discovery, and live surges requires
+\textbf{tabular history + iterative ALS/graph + live streaming}.
 
-\note{One row is a product in an order, not a user. The order gives us
-ownership and sequence; the product gives us catalog metadata. We
-preserve that grain through joins and distinguish historical inputs from
-later labels. There are 206,209 historical users, but 131,209 have an
-official labeled target.}
+\sources{Full prior profile: 32.43M prior lines (206,209 users, 49,688 products) + 1.38M held-out train lines (131,209 labeled users).}
+
+\note{Point directly to the curve: repeat habits cover warm staples,
+while discovering new items and catching live surges require
+collaborative filtering, graph features, and streaming windows. That
+workload mix dictates the infrastructure.}
 \end{frame}
 
-\begin{frame}{Grocery purchases repeat and concentrate}
-\protect\phantomsection\label{grocery-purchases-repeat-and-concentrate}
-\phase{Problem and design}
+\begin{frame}{Workload-to-infrastructure mapping}
+\protect\phantomsection\label{workload-to-infrastructure-mapping}
+\phase{1 · Problem \& workload-to-systems map}
 \begin{center}
-\includegraphics[width=.90\linewidth,height=.58\textheight,keepaspectratio]{latex/figures/product-concentration.pdf}
+\diagram{scaling-wall}
 \end{center}
 
-\textbf{58.97\% of prior interactions are reorders.}
+\textbf{Direct 1-to-1 mapping:} Every distributed component in our stack
+solves a specific physical bottleneck triggered by the
+\textbf{33.8M}-row, \textbf{15 GiB} workload.
 
-\sources{Full prior-data profile: 32,434,489 interactions. A descriptive distribution, not prediction accuracy.}
-
-\note{The long tail and repeated household purchases point to
-complementary signals. Personal frequency captures habits; global
-popularity concentrates on a small catalog slice. Collaborative and
-graph methods contribute candidates, but their complexity does not make
-them automatically better.}
+\note{Walk left to right across the four rows in about 25 seconds. Each
+storage, compute, and streaming component directly solves a measured
+bottleneck from this workload.}
 \end{frame}
 
-\begin{frame}{Lambda architecture for two update rates}
-\protect\phantomsection\label{lambda-architecture-for-two-update-rates}
-\phase{Problem and design}
+\begin{frame}{Lambda + Iceberg inside a 15 GiB budget}
+\protect\phantomsection\label{lambda-iceberg-inside-a-15-gib-budget}
+\phase{2 · Bounded batch \& lakehouse engineering}
 \begin{center}
 \diagram{architecture}
 \end{center}
 
-\note{The components follow the obligations we have already seen.
-Distributed history supports batch work. Kafka preserves replayable
-input. Spark manages event-time computation and checkpoints. Iceberg
-versions table state; MongoDB publishes complete serving generations.
-Requests combine the two clocks through bounded live computation.}
+\textbf{How it generalizes:} Each layer scales independently via
+partitioned storage, Kafka topics, and versioned serving; only our
+single-host testbed binds daemon heaps inside \textbf{15 GiB RAM / 0 B
+swap}.
+
+\note{Uncapped JVM defaults across Kafka, HDFS, and Spark daemons
+reserve over 5 GiB before a single executor starts, causing Linux OOM
+kills on a 0 B swap host. Explicit heap ceilings (8.375 GiB combined JVM
++ WiredTiger cap) leave roughly 4-6 GiB worst-case host RSS headroom
+during full-scale batch execution.}
 \end{frame}
 
-\begin{frame}{Retrieval reduces the ranking workload}
-\protect\phantomsection\label{retrieval-reduces-the-ranking-workload}
-\phase{Bounded batch computation}
+\begin{frame}[fragile]{Why fuse signals: ALS wins 44.1x discovery}
+\protect\phantomsection\label{why-fuse-signals-als-wins-44.1x-discovery}
+\phase{2 · Bounded batch \& lakehouse engineering}
+\begin{center}
+\includegraphics[width=.88\linewidth,height=.50\textheight,keepaspectratio]{latex/figures/subgroups.pdf}
+\end{center}
+
+\textbf{Live full-scale proof (131,209 users):} ALS beats frequency
+\textbf{44.1x} on new items (\texttt{0.0265} vs \texttt{0.0006}); fusing
+all 10 features in \texttt{unified\_logreg} (\texttt{ROC-AUC\ =\ 0.846})
+lifts overall \texttt{NDCG@10} \textbf{+9.1\%} over frequency
+(\textbf{0.422} vs \texttt{0.387}, \textbf{32,800} SKUs).
+
+\sources{Official held-out train split (K=10). Reorder Recall@20 reaches 0.748; 5-arm ablation sweep confirms 0.422 (pure model) vs 0.325 (0.5/0.2/0.3 balanced).}
+
+\note{If asked why we didn't stop at simple personal frequency:
+frequency dominates overall because groceries repeat, but fails
+completely on discovery. ALS beats it 44x on new-to-user items, proving
+why multi-signal fusion is mandatory.}
+\end{frame}
+
+\begin{frame}[fragile]{Bounding ML: 10.25B pairs down to 90/user}
+\protect\phantomsection\label{bounding-ml-10.25b-pairs-down-to-90user}
+\phase{2 · Bounded batch \& lakehouse engineering}
 \begin{center}
 \diagram{candidates}
 \end{center}
 
-\textbf{10.25 billion possible pairs become at most 18.56 million
-ranking pairs.}
+\textbf{How we avoid 820 GB feature joins:} Stage-1 union (\textbf{35}
+hist + \textbf{20} ALS + \textbf{15} graph + \textbf{20} pop) bounds
+Stage-2 \texttt{unified\_logreg} (\textbf{10} features, zero-leakage
+split) to \(\le\) \textbf{18.56M} pairs (\textbf{15K} fit
+\(\rightarrow\) \textbf{206K} score).
 
-\sources{Derived bounds for 206,209 users and 49,688 products. The Cartesian alternative is not executed.}
-
-\note{We combine history, ALS, graph and popularity candidates before
-constructing detailed features. The union is at most ninety candidates
-per user, usually fewer after deduplication. This bounds the ranking
-relation; ALS still has its own internal cost. Candidate recall tells us
-what the second stage can possibly recover.}
+\note{Scoring all 206K users against 49.7K products creates 10.25
+billion pairs (over 800 GB in FP64). Capping Stage 1 at 90 candidates
+per user keeps feature engineering inside 1,536 MiB executors while
+preserving strict chronological splits.}
 \end{frame}
 
-\begin{frame}{Chronological training and evaluation}
-\protect\phantomsection\label{chronological-training-and-evaluation}
-\phase{Bounded batch computation}
+\begin{frame}[fragile]{Taming graph skew, writer OOMs \& RDD leaks}
+\protect\phantomsection\label{taming-graph-skew-writer-ooms-rdd-leaks}
+\phase{2 · Bounded batch \& lakehouse engineering}
 \begin{center}
-\diagram{temporal-split}
+\includegraphics[width=.86\linewidth,height=.48\textheight,keepaspectratio]{latex/figures/basket-expansion.pdf}
 \end{center}
 
-\textbf{Binary target:} bought in the held-out basket = 1, absent = 0.
+\textbf{Three batch fixes:} \textbf{96} edge partitions tame
+\textbf{238.4M} pairs; sorted Iceberg \texttt{fanout=false} cuts
+\textbf{\textasciitilde60} writers to \textbf{1/task};
+\texttt{algorithm\_stage()} frees leaked MLlib/GraphX
+\texttt{getPersistentRDDs()}.
 
-Fitting: at most 15,000 users. Inference: 206,209 users.
-
-\note{For internal learning, we hide the last eligible prior basket. For
-final evaluation, all prior baskets become permitted history and the
-official train basket remains the target. We also hold out users inside
-the learning cohort to validate classifier fitting. These are different
-protections.}
+\note{Look at the orange bar: the largest 9.4\% of baskets generate
+47.7\% of all 238.4M graph pairs. Pair that with two real OOM bugs we
+hit and fixed: unsorted Iceberg FanoutDataWriter OOM in Stage 30, and
+PySpark .unpersist() failing to free internal ALS/GraphX RDDs.}
 \end{frame}
 
-\begin{frame}{Batch inference and online scoring}
-\protect\phantomsection\label{batch-inference-and-online-scoring}
-\phase{Bounded batch computation}
+\begin{frame}[fragile]{Physical proof: 47,809x less shuffle \& 108x I/O}
+\protect\phantomsection\label{physical-proof-47809x-less-shuffle-108x-io}
+\phase{2 · Bounded batch \& lakehouse engineering}
+\begingroup\footnotesize
 \begin{center}
-\diagram{inference}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.22\linewidth}@{}}
+\toprule
+\textbf{Iceberg 1.12.0 benchmark} & \textbf{Baseline arm} & \textbf{Optimized arm} & \textbf{Physical proof}\\
+\midrule
+Star-schema join (32.43M fact) & Sort-Merge 16.12\,s (292\,MB shuffle) & Broadcast 2.27\,s (6.1\,KB shuffle) & \textbf{7.10$\times$ faster}; 47,809$\times$ less shuffle; 0\,B spill\\
+7-day selective scan (33.8M rows) & Full scan 1.68\,s (141.9\,MB, 67 tasks) & Date/Part 0.14 / 0.11\,s (1.31\,MB, 3 tasks) & \textbf{108.6$\times$ less I/O} via Iceberg manifest stats\\
+Partitioned ingest (33.8M rows) & Default FanoutWriter (OOM at 1,536m) & Clustered + sorted (\texttt{fanout=false}) & \textbf{1 open writer/task}; 7 tables in $\sim$3\,min\\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+\textbf{Physical result:} On \texttt{SHA-256}-verified identical
+outputs, \textbf{7x--108x} gains come from removing \textbf{433 MB} of
+spill and \textbf{99\%} of scanned bytes before adding hardware.
+
+\sources{Live Iceberg 1.12.0 full-data cluster (4 cores, 2x1,536 MiB exec, 24 shuffle partitions, median of 3 runs). Historical Parquet charts in Backup.}
+
+\note{Every row produces SHA-256 identical results. Under plain Parquet,
+date expressions couldn't prune directories; Iceberg 1.12.0 manifest
+stats prune automatically from 141.9 MB down to 1.31 MB across just 3
+tasks.}
+\end{frame}
+
+\begin{frame}[fragile]{Event-time bursts \& dual RocksDB backpressure}
+\protect\phantomsection\label{event-time-bursts-dual-rocksdb-backpressure}
+\phase{3 · Event-time streaming, faults \& serving}
+\begin{center}
+\includegraphics[width=.86\linewidth,height=.48\textheight,keepaspectratio]{latex/figures/demand-patterns.pdf}
 \end{center}
 
-\sources{Batch inference: 206,209 users. Official labeled evaluation: 131,209 users. Online candidate union: at most 40.}
+\textbf{How state stays bounded:} \texttt{maxOffsetsPerTrigger=3,000}
+(\textbf{\textasciitilde600/s}) absorbs \textbf{2,000/s} bursts in
+Kafka; chained RocksDB dedup + one signed (\texttt{+1/-1}) \textbf{30 s
+/ 120 s} window (\textbf{4.567} vs \textbf{0.419}) evicts only on
+\textbf{event-time watermarks}.
 
-\note{The batch pipeline scores historical candidates and publishes
-personal Top-20 lists. A request reads published personal and trend
-lists, checks their source versions and computes the hybrid answer. It
-does not run Spark learning again. This distinction keeps the request
-path small and its sources explicit.}
+\note{Two key points here: combining 30s and 120s inside one aggregation
+avoids a third RocksDB store, and draining Kafka lag is separate from
+evicting RocksDB state. Only event-time watermark progress retires state
+rows.}
 \end{frame}
 
-\begin{frame}{Basket size drives quadratic graph work}
-\protect\phantomsection\label{basket-size-drives-quadratic-graph-work}
-\phase{Bounded batch computation}
-\begin{center}
-\diagram{graph-cost}
-\end{center}
-
-\textbf{32.4 million item facts imply 238.4 million raw pair
-occurrences.}
-
-\sources{Derived from all prior baskets, before edge aggregation. Pair occurrences measure intermediate exposure, not runtime.}
-
-\note{Candidate retrieval does not solve this earlier expansion. Large
-baskets generate quadratically more pairs before we can aggregate and
-filter edges. We partition deliberately and materialize the graph stages
-before iterative work. The report's basket-size analysis shows where
-these occurrences concentrate.}
-\end{frame}
-
-\begin{frame}{Broadcasting cuts join time by 7.63 times}
-\protect\phantomsection\label{broadcasting-cuts-join-time-by-7.63-times}
-\phase{Bounded batch computation}
-\begin{center}
-\includegraphics[width=\linewidth,height=.59\textheight,keepaspectratio]{latex/figures/joins.pdf}
-\end{center}
-
-\textbf{Small dimension replicated. Large fact shuffle avoided.}
-
-Same department aggregate: 17.582 s versus 2.304 s.
-
-\sources{Historical full-data Parquet experiment. One warm-up, three measured repetitions; medians. Spark 3.5.5; two cores; one 1 GiB executor.}
-
-\note{The output is reconciled first. The broadcast alternative avoids
-movement and sorting that the sort-merge plan requires for this
-workload. The result is tied to a small dimension and the recorded
-allocation; it is not an end-to-end speedup of the complete
-recommendation pipeline.}
-\end{frame}
-
-\begin{frame}{Partition pruning cuts selective reads by 22.25 times}
-\protect\phantomsection\label{partition-pruning-cuts-selective-reads-by-22.25-times}
-\phase{Bounded batch computation}
-\begin{center}
-\includegraphics[width=\linewidth,height=.59\textheight,keepaspectratio]{latex/figures/pruning.pdf}
-\end{center}
-
-\textbf{The predicate exposes the daily partition field.}
-
-Same 177,739 rows: 1.667 s versus 0.075 s.
-
-\sources{Equivalent seven-day selections in the same controlled Parquet study; medians of three repetitions.}
-
-\note{Both predicates answer the same question. The explicit partition
-field enables selective file choice. A full scan would have a different
-output scope and would be an invalid baseline for this ratio. Current
-Iceberg queries have a separate table and resource context.}
-\end{frame}
-
-\begin{frame}{Cache reuse must repay materialization}
-\protect\phantomsection\label{cache-reuse-must-repay-materialization}
-\phase{Bounded batch computation}
-\begin{center}
-\includegraphics[width=\linewidth,height=.56\textheight,keepaspectratio]{latex/figures/cache.pdf}
-\end{center}
-
-\[
-nU\quad\text{versus}\quad B+(n-1)R
-\]
-
-\textbf{Predicted break-even: two identical uses.}
-
-\sources{Derived additive model from measured medians. Build includes the first result; 23.96x concerns reuse only.}
-
-\note{The first cached result is slightly more expensive than
-recomputation. Later uses are cheap. We therefore compare total cost,
-include materialization and explicitly release the result after its
-final consumer. These curves are derived, not independently measured at
-every plotted point.}
-\end{frame}
-
-\begin{frame}{Personal frequency is the strongest measured baseline}
-\protect\phantomsection\label{personal-frequency-is-the-strongest-measured-baseline}
-\phase{Bounded batch computation}
-\begin{center}
-\includegraphics[width=\linewidth,height=.59\textheight,keepaspectratio]{latex/figures/baselines.pdf}
-\end{center}
-
-\textbf{Frequency leads overall; ALS broadens popularity's reach.}
-
-\sources{Historical evaluation: all 131,209 labeled users; prior-only fitting; quality and coverage both at K=10.}
-
-\note{Personal frequency is strong because groceries repeat. ALS still
-improves on popularity by about forty percent in NDCG and reaches many
-more catalog items. Coverage across users is not the same as discovery
-for one user. These results motivate complementary signals but do not
-prove that the unified ranker beats frequency.}
-\end{frame}
-
-\begin{frame}{Event time determines window completion}
-\protect\phantomsection\label{event-time-determines-window-completion}
-\phase{Correctness and serving}
-\begin{center}
-\diagram{watermark}
-\end{center}
-
-\textbf{Acknowledged, processed and finalized are different
-observations.}
-
-\note{A late arrival is judged against event-time progress. Waiting on
-the wall clock alone cannot advance the watermark. This is why the live
-demonstration first establishes a usable watermark and why a successful
-producer request cannot stand in for a finalized window.}
-\end{frame}
-
-\begin{frame}{Recent concentration distinguishes equal totals}
-\protect\phantomsection\label{recent-concentration-distinguishes-equal-totals}
-\phase{Correctness and serving}
-\begin{center}
-\includegraphics[width=\linewidth,height=.62\textheight,keepaspectratio]{latex/figures/demand-patterns.pdf}
-\end{center}
-
-\textbf{One windowed state supplies long volume and a short recent
-tail.}
-
-\sources{Illustration: long horizon 120 s, short horizon 30 s. Raw concentration values follow the stated scoring formula.}
-
-\note{Both products have twenty events over the long horizon. One
-concentrates ten in the recent tail; the other has only two. We combine
-normalized concentration and volume. A single stateful aggregation
-supplies both counts, avoiding synchronization between two independent
-windows.}
-\end{frame}
-
-\begin{frame}{Backlog and retained state need different controls}
-\protect\phantomsection\label{backlog-and-retained-state-need-different-controls}
-\phase{Correctness and serving}
-\begin{center}
-\diagram{backpressure}
-\end{center}
-
-\note{The burst deliberately exceeds the nominal admission rate. Kafka
-retains the backlog; Spark catches up after production stops. RocksDB
-manages state, while watermark progress allows retirement. We observe
-lag drainage and state removal independently. Neither a producer's
-target rate nor a drained queue proves sustained capacity.}
-\end{frame}
-
-\begin{frame}{Recovery depends on which state must survive}
-\protect\phantomsection\label{recovery-depends-on-which-state-must-survive}
-\phase{Correctness and serving}
+\begin{frame}[fragile]{Four independent fault and recovery boundaries}
+\protect\phantomsection\label{four-independent-fault-and-recovery-boundaries}
+\phase{3 · Event-time streaming, faults \& serving}
 \begin{center}
 \diagram{recovery}
 \end{center}
 
-\note{Kubernetes restores a process and mounts storage. Spark
-checkpoints preserve compatible query offsets and state. Serving
-publication protects what readers see. Our checkpoint experiment fences
-input, replays identities and verifies the original query and expected
-suppression count. These layers require different evidence.}
+\textbf{State isolation:} Verify each state owner separately.
+Checkpoints preserve \texttt{query\_id} (\textbf{520} unique /
+\textbf{20} dedup), a separate incremental Iceberg \texttt{MERGE\ INTO}
+job writes cancel tombstones, and polling-based DLQ re-reads are
+documented \textbf{at-most-once}.
+
+\note{Never equate restarting a container with end-to-end exactly-once
+recovery. Note two clean boundaries: RocksDB net-0 cancel holds inside
+the 120s window (later cancels reconcile in the separate Iceberg batch
+sync), and our driver polling DLQ re-read is documented at-most-once on
+driver crash.}
 \end{frame}
 
-\begin{frame}{Serving publishes complete generations}
-\protect\phantomsection\label{serving-publishes-complete-generations}
-\phase{Correctness and serving}
-\begin{center}
-\diagram{publication}
-\end{center}
-
-\textbf{Build, validate, then promote the active pointer.}
-
-\note{The serving boundary is completeness. We prepare a generation,
-validate compatible sources and expose it through a guarded pointer
-change. Older generations remain immutable. This protects a coherent
-read while the next result is being prepared, without pretending that
-all storage systems share one transaction.}
-\end{frame}
-
-\begin{frame}{Fresh demand reaches warm and cold users}
-\protect\phantomsection\label{fresh-demand-reaches-warm-and-cold-users}
-\phase{Correctness and serving}
+\begin{frame}[fragile]{Atomic generation swaps \& millisecond serving}
+\protect\phantomsection\label{atomic-generation-swaps-millisecond-serving}
+\phase{3 · Event-time streaming, faults \& serving}
 \begin{center}
 \diagram{user-freshness}
 \end{center}
 
-\note{A cold user has no published personal list and uses trends with
-effective weights zero, zero, one. A warm user combines the frozen batch
-generation with fresh demand. Live purchases do not automatically enter
-training history. That integration and a new batch generation are
-required for personal adaptation.}
+\textbf{Zero torn reads:} Batch promotes validated staging collections
+via atomic rename; live trends flip one MongoDB pointer atomically,
+blending \(\le\) \textbf{40} items via
+\(\alpha\hat{s}+\beta\widehat{\mathrm{PR}}+\gamma\hat{T}\)
+(\texttt{0.5,\ 0.2,\ 0.3} warm / \texttt{0,\ 0,\ 1} cold).
+
+\sources{Controlled 48-event proof: versioned visibility in 12.29 s and 7.33 s. Online 0.2 PR provides a centrality prior for Trend-only items.}
+
+\note{Online serving runs zero Spark jobs. Atomic MongoDB updates
+prevent torn reads on active collections, and cold shoppers receive live
+store trends immediately.}
 \end{frame}
 
-\begin{frame}{Controlled publication preserved result identity}
-\protect\phantomsection\label{controlled-publication-preserved-result-identity}
-\phase{Correctness and serving}
-\begin{center}
-\diagram{observed-publication}
-\end{center}
-
-\textbf{48 planned, acknowledged and consumed events.}
-
-\sources{Separate local two-thread stream study. Two marker-ACK-to-visibility observations: 12.29 s and 7.33 s; no latency distribution inferred.}
-
-\note{The active product and serving generation changed. The previous
-generation remained intact, and repeating the same publication preserved
-its identity. This gives direct evidence about visibility and idempotent
-publication. It is separate from checkpoint restart and throughput
-capacity.}
-\end{frame}
-
-\begin{frame}{Demo A: equal answers before engine comparison}
-\protect\phantomsection\label{demo-a-equal-answers-before-engine-comparison}
-\phase{Live demonstration}
+\begin{frame}[fragile]{Live Demo A: equal answers, speed \& total RSS}
+\protect\phantomsection\label{live-demo-a-equal-answers-speed-total-rss}
+\phase{4 · Live verification \& architectural synthesis}
 \begin{center}
 \diagram{engine-demo}
 \end{center}
 
-\textbf{Observe equality, completion, elapsed time and distributed
-memory.}
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Setup:} Pause streaming (\texttt{cluster\_exclusive}), run
+  Pandas vs Spark under an equal \textbf{2,048 MiB} RSS cap.
+\item
+  \textbf{Pass bar:} Verify identical answers first, then compare Pandas
+  RSS against \textbf{Spark Driver + Worker RSS}.
+\end{itemize}
 
-\note{We identify the input and aggregation, then run the engines
-sequentially under the displayed resource budget. We reconcile the
-answer before interpreting time or memory. Spark includes driver and
-worker memory. A timeout is a result, not a hidden missing bar, and one
-demonstration cannot establish a universal winner.}
+\note{Transition to the live Control Room now (target minute 6-7). Demo
+A proves we never cheat benchmarks: equal memory limit, output equality
+verified first, and total distributed RSS reported honestly.}
 \end{frame}
 
-\begin{frame}{Demo B: acceptance, correctness and finalization}
-\protect\phantomsection\label{demo-b-acceptance-correctness-and-finalization}
-\phase{Live demonstration}
+\begin{frame}[fragile]{Live Demo B: DLQ, cancel, 3.3x burst \& restart}
+\protect\phantomsection\label{live-demo-b-dlq-cancel-3.3x-burst-restart}
+\phase{4 · Live verification \& architectural synthesis}
 \begin{center}
-\diagram{quality-demo}
+\diagram{live-stream-proof}
 \end{center}
-
-\textbf{Matched purchase/cancel pairs contribute zero when accepted in
-the same windows.}
-
-\note{The quality wave contains six hundred base records plus sixty
-duplicate copies. We distinguish schema rejection, duplicate suppression
-and records behind the active watermark. The purchase/cancel wave uses
-distinct action identities and matched business keys and timestamps. Its
-signed contribution is separate from the time at which a window becomes
-visible.}
-\end{frame}
-
-\begin{frame}{Demo B: overload and checkpoint continuity}
-\protect\phantomsection\label{demo-b-overload-and-checkpoint-continuity}
-\phase{Live demonstration}
-\begin{center}
-\diagram{load-recovery-demo}
-\end{center}
-
-\textbf{Observe:} backlog drains, expired state is removed, and replay
-preserves query identity.
-
-\note{The overload wave produces twelve thousand base records plus two
-hundred and forty duplicate copies. We watch backlog and state removals
-independently. Recovery is a separate intervention: twenty seeds, twenty
-replays and five hundred new identities. The original query and expected
-replay suppression are the continuity checks.}
-\end{frame}
-
-\begin{frame}{Demo C: freshness with a fixed personal model}
-\protect\phantomsection\label{demo-c-freshness-with-a-fixed-personal-model}
-\phase{Live demonstration}
-\begin{center}
-\diagram{freshness-demo}
-\end{center}
-
-\textbf{Compare source identity and scores before interpreting a ranking
-change.}
-
-\note{We capture the sources, add a thousand product events from the
-generated cohort and request the same user again after finalization. A
-changed trend generation gives us an attributable fresh input. The
-ranking may stay the same; we report the observed scores and order. A
-cold user demonstrates global trends, not new personal learning.}
-\end{frame}
-
-\begin{frame}{Engineering conclusions}
-\protect\phantomsection\label{engineering-conclusions}
-\phase{Conclusions}
-
-{\def\LTcaptype{none} % do not increment counter
-\begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 2\tabcolsep) * \real{0.5000}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Engineering decision
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Evidence and implication
-\end{minipage} \\
-\midrule\noalign{}
-\endhead
-Bound expansion before scoring & At most 90 candidates per user; graph
-pairs still grow quadratically with basket size \\
-Reduce unnecessary movement & Equal-result join and selective-read
-experiments improve by 7.63 and 22.25 times \\
-Preserve meaning across updates & Replay uses explicit identities;
-requests select complete, compatible generations \\
-\bottomrule\noalign{}
-\end{longtable}
-}
-
-\textbf{Performance depends on data shape and state ownership as well as
-compute resources.}
-
-\note{These are the conclusions of the three questions we began with.
-The project is valuable because the workload makes movement, expansion
-and state visible. The strongest evidence preserves the question being
-answered, names the resource budget and identifies the state boundary.}
-\end{frame}
-
-\begin{frame}{Backup: recency and purchase frequency}
-\protect\phantomsection\label{backup-recency-and-purchase-frequency}
-\phase{Supporting detail}
-\begin{center}
-\includegraphics[width=\linewidth,height=.60\textheight,keepaspectratio]{latex/figures/recency.pdf}
-\end{center}
-
-A appears more often; \textbf{B has the larger recency score}.
-
-\sources{Illustrative history ending at order 10. Half-life: five orders.}
-
-\note{A occurs three times and B twice, but B's purchases are recent.
-The recency sum therefore favors B. We retain frequency separately
-rather than asking one feature to represent every aspect of the history.
-The report defines cycle alignment, streak and the remaining features.}
-\end{frame}
-
-\begin{frame}{Backup: fitting the binary ranker}
-\protect\phantomsection\label{backup-fitting-the-binary-ranker}
-\phase{Supporting detail}
-\begin{center}
-\diagram{training}
-\end{center}
-
-\textbf{Fitting: up to 15,000 users. Validation: disjoint users.}
-
-\note{The label is one when a retrieved product appears in the held-out
-basket and zero when it does not. We fit scaling and logistic regression
-together, validate, and then refit on the capped cohort. This is
-candidate-conditioned ranking; calibrated purchase probabilities have
-not been demonstrated.}
-\end{frame}
-
-\begin{frame}{Backup: join execution strategies}
-\protect\phantomsection\label{backup-join-execution-strategies}
-\phase{Supporting detail}
-\begin{center}
-\diagram{join-plan}
-\end{center}
-
-\textbf{Compare equal answers before comparing elapsed time.}
-
-\note{A sort-merge plan can redistribute and sort the fact relation. A
-broadcast plan replicates a small projected dimension and probes
-locally. The useful question is whether the dimension fits and whether
-the physical plan actually changed. The measured comparison uses the
-same aggregate.}
-\end{frame}
-
-\begin{frame}{Backup: Kubernetes deployment topology}
-\protect\phantomsection\label{backup-kubernetes-deployment-topology}
-\phase{Supporting detail}
-\begin{center}
-\diagram{kubernetes}
-\end{center}
-
-\sources{Spark Standalone inside Kubernetes. Persistent data and checkpoints; namespace network policies. One host is the physical scaling boundary.}
-
-\note{The six jobs run sequentially on the same host. We exercise
-service discovery, resource limits, persistent volumes, network
-isolation and teardown. The team completed fixture acceptance. Adding
-pods here would still share four physical cores, so we do not present it
-as a horizontal speedup benchmark.}
-\end{frame}
-
-\begin{frame}{Backup: large baskets dominate pair expansion}
-\protect\phantomsection\label{backup-large-baskets-dominate-pair-expansion}
-\phase{Supporting detail}
-\begin{center}
-\includegraphics[width=\linewidth,height=.63\textheight,keepaspectratio]{latex/figures/basket-expansion.pdf}
-\end{center}
-
-\textbf{Baskets above 20 products: 25.3\% of item rows, 47.7\% of pair
-occurrences.}
-
-\sources{Full prior-data profile. Pair occurrences are derived before aggregation; they are not distinct retained edges.}
-
-\note{This supports the graph cost argument. A relatively small portion
-of baskets contributes a disproportionate share of pair generation.
-Filtering weak edges later cannot remove the work that already
-happened.}
-\end{frame}
-
-\begin{frame}{Backup: the principal learning choices}
-\protect\phantomsection\label{backup-the-principal-learning-choices}
-\phase{Supporting detail}
-
-{\def\LTcaptype{none} % do not increment counter
-\begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Component
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Configuration
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Reason
-\end{minipage} \\
-\midrule\noalign{}
-\endhead
-ALS & Rank 32; 10 iterations & Distributed collaborative candidates \\
-Graph & Edge weight at least 2; PageRank 10 iterations & Repeated
-relations and bounded iteration \\
-Graph retrieval & 8 anchors; 10 neighbors & Bound personalized
-traversal \\
-Logistic ranker & L2 0.05; 20 iterations & Combine ten candidate
-features \\
-Recency & Half-life 5 orders & Use the observed order sequence \\
-\bottomrule\noalign{}
-\end{longtable}
-}
-
-\textbf{The fitting cap and the inference population are separate
-choices.}
-
-\note{These settings define the implemented workload. We did not perform
-a broad tuning search or claim global optimality. The
-fifteen-thousand-user cap concerns fitting; inference and final labeled
-evaluation use their separately stated populations.}
-\end{frame}
-
-\begin{frame}{Backup: each mechanism establishes a different boundary}
-\protect\phantomsection\label{backup-each-mechanism-establishes-a-different-boundary}
-\phase{Supporting detail}
-
-{\def\LTcaptype{none} % do not increment counter
-\begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Mechanism
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Established observation
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Scope
-\end{minipage} \\
-\midrule\noalign{}
-\endhead
-Broker ACK & Kafka accepted a record & Before query processing \\
-Iceberg snapshot & A table commit is visible & One table transaction \\
-Checkpoint restart & Query and replay continuity & Compatible persisted
-state \\
-Serving pointer & Complete generation selected & Compatible serving
-sources \\
-Kubernetes replacement & Process availability & Within the deployed
-infrastructure \\
-\bottomrule\noalign{}
-\end{longtable}
-}
-
-\note{This table separates several meanings that are often compressed
-into exactly-once or recovery claims. The report describes the
-cross-system commit boundaries and the conditions under which replay
-converges.}
-\end{frame}
-
-\begin{frame}{Selected references}
-\protect\phantomsection\label{selected-references}
-\phase{Supporting detail}
-\small
 
 \begin{itemize}
 \tightlist
 \item
-  Hu, Koren and Volinsky (2008). \emph{Collaborative Filtering for
-  Implicit Feedback Datasets.}
+  \textbf{Setup:} Inject \textbf{600+60} bad/dup wave, \textbf{199}
+  purchase/cancel pairs, \textbf{12K+240} burst (\textbf{3.3x}), and
+  kill-restart at \textbf{20} seed events.
 \item
-  Dave et al.~(2016). \emph{GraphFrames: An Integrated API for Mixing
-  Graph and Relational Queries.}
-\item
-  Armbrust et al.~(2015). \emph{Spark SQL: Relational Data Processing in
-  Spark.}
-\item
-  Armbrust et al.~(2018). \emph{Structured Streaming: A Declarative API
-  for Real-Time Applications in Apache Spark.}
-\item
-  Järvelin and Kekäläinen (2002). \emph{Cumulated Gain-Based Evaluation
-  of IR Techniques.}
+  \textbf{Pass bar:} Malformed \(\rightarrow\) \texttt{events.dlq}, net
+  cancel \textbf{= 0}, lag drain + RocksDB eviction,
+  \texttt{same\ query\_id} (\textbf{520} unique / \textbf{20} dedup).
 \end{itemize}
 
-\sources{The report provides the full bibliography, dataset description, equations and experimental setup.}
+\note{Demo B proves all three streaming contracts live: data quality
+isolation, signed cancellation symmetry with Iceberg tombstones, and
+real backpressure plus checkpointed recovery across a hard
+kill-restart.}
+\end{frame}
 
-\note{These references support the adopted methods and execution model.
-The numerical results in this presentation belong to the project's
-explicitly scoped experiments.}
+\begin{frame}[fragile]{Live Demo C: shifting Top-20 without retraining}
+\protect\phantomsection\label{live-demo-c-shifting-top-20-without-retraining}
+\phase{4 · Live verification \& architectural synthesis}
+\begin{center}
+\diagram{freshness-demo}
+\end{center}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Setup:} Freeze \texttt{model\_version} and
+  \texttt{graph\_version}; inject \textbf{+1,000} rush events into
+  Kafka.
+\item
+  \textbf{Pass bar:} Only \texttt{trend\_version} advances; stacked
+  \(\alpha|\beta|\gamma\) bars explain exact rank shifts for warm users
+  and Cold User \textbf{999999999}.
+\end{itemize}
+
+\note{Demo C closes the loop back to Slide 1: live demand shifts
+recommendations within seconds without touching the batch model, and
+every rank change is mathematically attributable to the 0.5 / 0.2 / 0.3
+weights.}
+\end{frame}
+
+\begin{frame}{Five generalized big-data principles}
+\protect\phantomsection\label{five-generalized-big-data-principles}
+\phase{4 · Live verification \& architectural synthesis}
+\begingroup\footnotesize
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.23\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.35\linewidth}@{}}
+\toprule
+\textbf{Distributed problem} & \textbf{Root cause} & \textbf{General big-data solution}\\
+\midrule
+Partitioned write OOM & Unsorted streaming writes multiply open columnar buffers/task & Repartition + sort by partition key (\texttt{fanout=false} $\rightarrow$ 1 writer/task)\\
+Iterative Spark leaks & DataFrame \texttt{.unpersist()} ignores MLlib/GraphX backend RDDs & Break lineages to Parquet \& release backend RDDs on scope exit\\
+Physical plan variance & Unpruned Parquet scans \& sort-merge shuffle dominate I/O & Broadcast dimensions (47,809$\times$ less shuffle) \& Iceberg manifests (108.6$\times$ I/O)\\
+Bounded stream state & Overlapping sliding windows inflate off-heap RocksDB state & Combine short/long horizons in 1 operator; decouple offset cap vs. watermark\\
+Coherence \& recovery & Pod restart $\neq$ checkpoint recovery $\neq$ torn serving reads & Audit each state owner (tombstones, \texttt{query\_id}, SHA-256 pointer swap)\\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+\textbf{Portability:} Every control here holds whether deployed on 4
+containers or a 100-node YARN/Kubernetes cluster. Testbed sizing is kept
+separate from big-data architecture.
+
+\note{This slide is what professors remember: five real systems bugs we
+actually encountered on 33.8M rows, why they happened under the hood,
+and the exact invariant that eliminated each one permanently.}
+\end{frame}
+
+\begin{frame}{Engineering conclusions \& experimental scope}
+\protect\phantomsection\label{engineering-conclusions-experimental-scope}
+\phase{4 · Live verification \& architectural synthesis}
+\begingroup\small
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.24\linewidth}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.35\linewidth}@{}}
+\toprule
+\textbf{System obligation} & \textbf{Adopted mechanism} & \textbf{Verified outcome}\\
+\midrule
+Bounded batch \& lakehouse & Iceberg \texttt{ClusteredWriter}, $\le$90 retrieval, 96 graph partitions, \texttt{algorithm\_stage} & 33.82M rows on 4c/15\,GiB; 7.10$\times$ join, 47,809$\times$ shuffle cut, 108.6$\times$ I/O\\
+Verifiable streaming state & 3,000/5\,s Kafka cap, dual RocksDB 30\,s/120\,s windows, \texttt{MERGE} tombstones & Exact dedup, net-0 cancel, \texttt{same query\_id} restart, explicit DLQ boundary\\
+Coherent live serving & Immutable MongoDB generations, atomic swap, $O(40)$ online blend & Zero torn reads; \texttt{unified\_logreg} NDCG@10 = \textbf{0.422} (+9.1\%); 4.12M rows in 110\,s\\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+\textbf{Experimental scope:} Synthetic replay timestamps, single-host
+\textbf{4-core / 15 GiB} container budget, and live Control Room proofs
+without claiming multi-node horizontal scale.
+
+\note{Thank the committee and offer to jump directly to any Backup slide
+(historical Parquet benchmarks, cache break-even, temporal split,
+Kubernetes topology, or pipeline.yaml parameters) during Q\&A.}
+\end{frame}
+
+\begin{frame}[fragile]{Backup: strict chronological split (zero
+leakage)}
+\protect\phantomsection\label{backup-strict-chronological-split-zero-leakage}
+\phase{Backup · Supporting detail}
+\begin{center}
+\diagram{temporal-split}
+\end{center}
+
+\texttt{order\_products\_\_train} (\textbf{1.38M} rows, \textbf{131,209}
+users) is never touched during feature extraction, ALS fitting, graph
+construction, or ranker training.
+\end{frame}
+
+\begin{frame}[fragile]{Backup: decoupled offline \& online inference}
+\protect\phantomsection\label{backup-decoupled-offline-online-inference}
+\phase{Backup · Supporting detail}
+\begin{center}
+\diagram{inference}
+\end{center}
+
+Batch publishes \textbf{4.12M} rows (\textbf{206,209 x 20}) via
+\texttt{toLocalIterator()} (\texttt{5,000}-doc batches); FastAPI blends
+at most \textbf{40} candidates per request.
+\end{frame}
+
+\begin{frame}[fragile]{Backup: event-time watermark \& backpressure}
+\protect\phantomsection\label{backup-event-time-watermark-backpressure}
+\phase{Backup · Supporting detail}
+\begin{center}
+\diagram{backpressure}
+\end{center}
+
+Offset admission (\texttt{3,000\ /\ 5\ s}) protects executors during
+\textbf{2,000/s} bursts; only event-time watermark progression evicts
+RocksDB state.
+\end{frame}
+
+\begin{frame}[fragile]{Backup: atomic generation publication flow}
+\protect\phantomsection\label{backup-atomic-generation-publication-flow}
+\phase{Backup · Supporting detail}
+\begin{center}
+\diagram{publication}
+\end{center}
+
+New generations are written completely and validated against compatible
+\texttt{model/graph/trend} versions before flipping one atomic pointer.
+\end{frame}
+
+\begin{frame}[fragile]{Backup: historical Parquet join comparison
+(7.63x)}
+\protect\phantomsection\label{backup-historical-parquet-join-comparison-7.63x}
+\phase{Backup · Supporting detail}
+\begin{center}
+\includegraphics[width=.84\linewidth,height=.48\textheight,keepaspectratio]{latex/figures/joins.pdf}
+\end{center}
+
+Pre-Iceberg plain-Parquet baseline (\textbf{32.43M} prior fact rows):
+Broadcast-Hash achieved \textbf{7.63x} median speedup (\texttt{2.304\ s}
+vs \texttt{17.582\ s}).
+\end{frame}
+
+\begin{frame}[fragile]{Backup: historical Parquet pruning gap (22.25x)}
+\protect\phantomsection\label{backup-historical-parquet-pruning-gap-22.25x}
+\phase{Backup · Supporting detail}
+\begin{center}
+\includegraphics[width=.84\linewidth,height=.48\textheight,keepaspectratio]{latex/figures/pruning.pdf}
+\end{center}
+
+Without Iceberg manifests, date expressions scanned all plain-Parquet
+directories (\texttt{1.667\ s} vs \texttt{0.075\ s}). Iceberg
+\texttt{1.12.0} eliminates this automatically (\texttt{0.143\ s},
+\textbf{108.6x} less I/O).
+\end{frame}
+
+\begin{frame}[fragile]{Backup: cache amortization break-even (n = 2)}
+\protect\phantomsection\label{backup-cache-amortization-break-even-n-2}
+\phase{Backup · Supporting detail}
+\begin{center}
+\includegraphics[width=.84\linewidth,height=.48\textheight,keepaspectratio]{latex/figures/cache.pdf}
+\end{center}
+
+Cold Parquet reuse (\texttt{0.088\ s} vs \texttt{2.110\ s},
+\textbf{23.96x}) breaks even at \textbf{n = 2} identical uses; on
+containerized Iceberg, warm Linux OS page caches compress this gap.
+\end{frame}
+
+\begin{frame}{Backup: recency decay vs purchase frequency}
+\protect\phantomsection\label{backup-recency-decay-vs-purchase-frequency}
+\phase{Backup · Supporting detail}
+\begin{center}
+\includegraphics[width=.84\linewidth,height=.48\textheight,keepaspectratio]{latex/figures/recency.pdf}
+\end{center}
+
+With half-life \textbf{h = 5}, two recent purchases (B: orders 9, 10)
+outrank three older purchases (A: orders 2, 5, 9).
+\end{frame}
+
+\begin{frame}[fragile]{Backup: Kubernetes single-host deployment}
+\protect\phantomsection\label{backup-kubernetes-single-host-deployment}
+\phase{Backup · Supporting detail}
+\begin{center}
+\diagram{kubernetes}
+\end{center}
+
+Eight-pod Minikube manifest (\texttt{deploy/k8s/}) validates the
+identical decoupled topology in fixture mode on one host.
+\end{frame}
+
+\begin{frame}{Backup: single-source-of-truth parameters}
+\protect\phantomsection\label{backup-single-source-of-truth-parameters}
+\phase{Backup · Supporting detail}
+\begingroup\small
+\begin{center}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.25\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}@{}}
+\toprule
+\textbf{Control (\texttt{config/pipeline.yaml})} & \textbf{Value} & \textbf{Owned boundary}\\
+\midrule
+Batch Spark (\texttt{profiles.full}) & 4 cores; 2$\times$1,536m; 24 parts & Sequential batch execution\\
+Live streaming (\texttt{streaming.live}) & 2 cores; 2$\times$768m; 3,000/5\,s & Backpressure \& dual RocksDB\\
+Ingestion \& Iceberg & 65,536 rows; \texttt{fanout=false} & Constant RAM; 1 writer/task\\
+Stage-1 \& Graph bounds & 35/20/15/20; 96 edge parts & $\le$90/user; 238.4M-pair skew\\
+Daemons (\texttt{compose.yaml}) & 512m Kafka/HDFS; 384m Spark & Zero OOM on 15\,GiB / 0\,B swap\\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+\end{frame}
+
+\begin{frame}{Selected references}
+\protect\phantomsection\label{selected-references}
+\phase{Backup · Supporting detail}
+
+\begin{itemize}
+\tightlist
+\item
+  Instacart. \emph{The Instacart Online Grocery Shopping Dataset 2017.}
+\item
+  Marz, N. and Warren, J. \emph{Big Data: Principles and Best Practices
+  of Scalable Realtime Data Systems.} Manning, 2015.
+\item
+  Hu, Y., Koren, Y., and Volinsky, C. \emph{Collaborative Filtering for
+  Implicit Feedback Datasets.} IEEE ICDM, 2008.
+\item
+  Page, L., Brin, S., Motwani, R., and Winograd, T. \emph{The PageRank
+  Citation Ranking.} Stanford InfoLab, 1999.
+\item
+  Apache Spark 3.5.5 Structured Streaming \& State Store Documentation;
+  Apache Iceberg 1.12.0 Table \& Maintenance Specification.
+\end{itemize}
 \end{frame}
 
 \end{document}

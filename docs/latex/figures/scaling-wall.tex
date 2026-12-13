@@ -1,0 +1,26 @@
+\begin{tikzpicture}[font=\sffamily\footnotesize]
+\node[font=\sffamily\footnotesize\bfseries,color=navy] at (0,4.15) {Recommendation Workload};
+\node[font=\sffamily\footnotesize\bfseries,color=orange] at (4.7,4.15) {Physical Scale Hazard (15 GiB)};
+\node[font=\sffamily\footnotesize\bfseries,color=teal] at (10.1,4.15) {Big-Data Control};
+
+\node[box,minimum width=3.5cm,minimum height=0.82cm] (w1) at (0,3.25) {33.8M daily interactions};
+\node[state,minimum width=4.3cm,minimum height=0.82cm] (h1) at (4.7,3.25) {$\sim$60 Parquet writers (OOM)\\[-1pt]\& 142 MB full scans};
+\node[live,minimum width=4.7cm,minimum height=0.82cm] (c1) at (10.1,3.25) {Iceberg ClusteredWriter (1/task)\\[-1pt]\& manifest pruning (108.6$\times$)};
+
+\node[box,minimum width=3.5cm,minimum height=0.82cm] (w2) at (0,2.1) {10.25B pairs \& 3.2M baskets};
+\node[state,minimum width=4.3cm,minimum height=0.82cm] (h2) at (4.7,2.1) {238.4M graph pairs, 292 MB\\[-1pt]shuffle \& leaked JVM RDDs};
+\node[live,minimum width=4.7cm,minimum height=0.82cm] (c2) at (10.1,2.1) {$\le$90 retrieval, Broadcast join,\\[-1pt]96 partitions \& \texttt{algorithm\_stage}};
+
+\node[box,minimum width=3.5cm,minimum height=0.82cm] (w3) at (0,0.95) {Live surges, dups \& cancels};
+\node[state,minimum width=4.3cm,minimum height=0.82cm] (h3) at (4.7,0.95) {3.3$\times$ burst backlog, late\\[-1pt]events \& unbounded state};
+\node[live,minimum width=4.7cm,minimum height=0.82cm] (c3) at (10.1,0.95) {Kafka 3,000/5s cap, dual RocksDB\\[-1pt]\& Iceberg \texttt{MERGE} tombstones};
+
+\node[box,minimum width=3.5cm,minimum height=0.82cm] (w4) at (0,-0.2) {4.12M recs + live trends};
+\node[state,minimum width=4.3cm,minimum height=0.82cm] (h4) at (4.7,-0.2) {Driver \texttt{.collect()} blowup\\[-1pt]\& torn cross-store reads};
+\node[live,minimum width=4.7cm,minimum height=0.82cm] (c4) at (10.1,-0.2) {Staged bulk sink (no \texttt{.collect()})\\[-1pt]\& atomic MongoDB swap};
+
+\foreach \i in {1,2,3,4}{
+  \draw[flow,draw=orange!80] (w\i.east) -- (h\i.west);
+  \draw[flow] (h\i.east) -- (c\i.west);
+}
+\end{tikzpicture}
