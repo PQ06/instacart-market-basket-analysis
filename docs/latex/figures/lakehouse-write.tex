@@ -7,7 +7,7 @@
 \draw[flow,draw=orange] (f2.east)--(f3.west);
 
 \node[font=\sffamily\footnotesize\bfseries,color=teal,anchor=west] at (-1.9,1.55) {Engineered Control (Zero OOMs Across All 7 Iceberg Tables \& Iterative Stages)};
-\node[live,minimum width=3.4cm,minimum height=0.88cm] (g1) at (0,0.65) {Repartition + sort by\\[-1pt]day (\texttt{fanout=false})};
+\node[live,minimum width=3.4cm,minimum height=0.88cm] (g1) at (0,0.65) {Repartition + sort by\\[-1pt]day (\texttt{fanout-enabled=false})};
 \node[live,minimum width=4.0cm,minimum height=0.88cm] (g2) at (4.5,0.65) {1 open writer / task\\[-1pt]+ \texttt{stage\_parquet} lineage cut};
 \node[live,minimum width=3.6cm,minimum height=0.88cm] (g3) at (9.3,0.65) {7 tables in $\sim$3\,min;\\[-1pt]JVM RDDs freed explicitly};
 \draw[flow] (g1.east)--(g2.west);

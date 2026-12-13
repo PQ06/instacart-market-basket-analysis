@@ -74,10 +74,6 @@
 \usepackage{bookmark}
 \IfFileExists{xurl.sty}{\usepackage{xurl}}{} % add URL line breaks if available
 \urlstyle{same}
-% fallback for those not using the hyperref driver hyperxmp:
-\makeatletter
-\@ifundefined{xmpquote}{\newcommand{\xmpquote}[1]{#1}}{}
-\makeatother
 \hypersetup{
   pdftitle={A Lambda Architecture for Trend-Aware Grocery Recommendation},
   pdfauthor={Instacart project team},
@@ -162,9 +158,9 @@ ownership, and coherent serving under real resource limits.
 \subsection{Workload-to-infrastructure
 mapping}\label{workload-to-infrastructure-mapping}
 
-Every component in our Lambda architecture \citep{marz2015} directly
-addresses a measured scaling bottleneck in the recommendation workload
-(Figure \ref{fig:scaling-wall} and Table \ref{tab:exec-matrix}).
+Each layer in the Lambda architecture \citep{marz2015} bounds a specific
+scaling bottleneck observed on the recommendation workload (Figure
+\ref{fig:scaling-wall} and Table \ref{tab:exec-matrix}).
 
 \begin{figure}[htbp]
 \centering
@@ -181,7 +177,7 @@ addresses a measured scaling bottleneck in the recommendation workload
 \toprule
 \textbf{Pipeline layer} & \textbf{Engine \& storage} & \textbf{Physical resource bound} & \textbf{Verified invariant}\\
 \midrule
-Ingestion \& Lakehouse & PyArrow + Spark 3.5.5 + Iceberg 1.12.0 on HDFS & 65,536-row batches; 1 writer/task (\texttt{fanout=false}) & 33.82M rows committed; zero writer OOM\\
+Ingestion \& Lakehouse & PyArrow + Spark 3.5.5 + Iceberg 1.12.0 on HDFS & 65,536-row batches; 1 writer/task (\texttt{fanout-enabled=false}) & 33.82M rows committed; zero writer OOM\\
 Batch ML \& Graph & Spark MLlib ALS, GraphFrames, LogisticRegression & 4 cores; 2 $\times$ 1,536\,MiB exec; \texttt{algorithm\_stage()} & $\le$90 candidates/user; SHA-256 plan parity\\
 Speed / Streaming & Kafka 3.7.0 + Spark Streaming + RocksDB & 2 cores; 2 $\times$ 768\,MiB exec; 3,000 offsets/5\,s & Exact dedup, net-0 cancel, \texttt{query\_id} recovery\\
 Serving \& API & MongoDB 7.0.16 + FastAPI Control Room & 1.5\,GiB WiredTiger cache; $O(40)$ items/request & Atomic generation swap; zero torn reads\\
@@ -290,12 +286,14 @@ demand signal}:
   \textbf{Behavioral recency (\(h=5\)):} Exponentially decays each prior
   purchase by order gap \(\Delta = o_{\max}(u) - o\), weighting recent
   staples higher than stale counts (\(w(\Delta) = 2^{-\Delta/5}\),
-  normalized per user; worked example in Appendix C).
+  normalized per user; worked example in Appendix A).
 \item
   \textbf{Implicit collaborative filtering (ALS, \(r=32\)):} Factorizes
-  implicit confidence \(c_{u,p} = 1 + \alpha \log(1 + n_{u,p})\)
-  (\(\alpha = 40\), \(10\) iterations, \(\lambda = 0.1\)) \citep{hu2008}
-  to discover non-purchased catalog items across similar households.
+  implicit confidence
+  \(c_{u,p} = 1 + \alpha_{\mathrm{als}} \log(1 + n_{u,p})\)
+  (\(\alpha_{\mathrm{als}} = 10.0\), \(10\) iterations,
+  \(\lambda = 0.1\)) \citep{hu2008} to discover non-purchased catalog
+  items across similar households.
 \item
   \textbf{Co-purchase graph (GraphFrames PageRank + 1-hop affinity):}
   Projects prior baskets into weighted product--product edges
@@ -348,7 +346,9 @@ At serving time, the API executes zero Spark jobs (Figure
 (\(\le 40\) candidates), min-max normalizes each component over the
 candidate union, and ranks by:
 
-\[S(u,p) = \alpha\,\hat{s}_{u,p} + \beta\,\widehat{\mathrm{PR}}_p + \gamma\,\hat{T}_p, \qquad (\alpha,\beta,\gamma) = (0.5, 0.2, 0.3)\]
+\[
+S(u,p) = \alpha\,\hat{s}_{u,p} + \beta\,\widehat{\mathrm{PR}}_p + \gamma\,\hat{T}_p, \qquad (\alpha,\beta,\gamma) = (0.5, 0.2, 0.3)
+\]
 
 for warm users, falling back cleanly to
 \((\alpha,\beta,\gamma) = (0, 0, 1)\) for cold users without history.
@@ -374,9 +374,9 @@ noise from being amplified to \texttt{1.0}.
 mandatory}\label{subgroup-discovery-proof-why-fusion-is-mandatory}
 
 Evaluating all \texttt{131,209} official labeled users across
-\texttt{reordered} versus \texttt{new\_to\_user} item subgroups proves
-visually why no single baseline suffices (Figure \ref{fig:subgroups} and
-Table \ref{tab:subgroups}).
+\texttt{reordered} versus \texttt{new\_to\_user} item subgroups shows
+the trade-off between repeat accuracy and catalog discovery (Figure
+\ref{fig:subgroups} and Table \ref{tab:subgroups}).
 
 \begin{figure}[htbp]
 \centering
@@ -421,7 +421,9 @@ popularity). Combining all ten features in the Stage-2
 Stage-1 recall \texttt{0.53703}) raises overall \texttt{NDCG@10} by
 \textbf{\texttt{+9.1\%} over personal frequency (\texttt{0.42200}
 vs.~\texttt{0.38676})} and pushes reorder \texttt{Recall@20} to
-\textbf{\texttt{0.74842}}.
+\textbf{\texttt{0.74842}} (new-to-user discovery continues to be
+contributed by the Stage-1 ALS and graph candidate sources rather than a
+standalone \texttt{unified\_logreg} subgroup run).
 
 Table \ref{tab:ablation} reports the five-arm offline hybrid weight
 sweep across all \texttt{131,209} labeled users, quantifying the exact
@@ -512,12 +514,12 @@ Experiment isolation & Dedicated YARN / Kubernetes resource queues & Benchmark e
 \midrule
 Spark batch (\texttt{profiles.full}) & 4 cores; 2 $\times$ 1,536\,MiB exec + 1,280\,MiB driver & 4.25\,GiB total JVM heap; runs sequentially before streaming starts (24 shuffle partitions).\\
 Spark streaming (\texttt{live}) & 2 cores; 2 $\times$ 768\,MiB exec + 1,024\,MiB driver & Reserves 2 cores for Control Room jobs; off-heap RocksDB state lives in container overhead.\\
-Spark Master \& 2 Workers & Daemon heap 384\,MiB each & Replaces 1\,GiB defaults across 3 containers, reclaiming 1.875\,GiB ceiling.\\
-Kafka KRaft (3.7.0) & Heap 512\,MiB (\texttt{-Xms512m -Xmx512m}) & 4 data partitions + 1 DLQ partition; 2\,GiB log retention cap.\\
+Spark Master \& 2 Workers & Daemon heap 384\,MiB each; workers registered at \texttt{3584m} & Replaces 1\,GiB daemon defaults across 3 containers, reclaiming 1.875\,GiB ceiling.\\
+Kafka KRaft (3.7.0) & Heap 512\,MiB (\texttt{-Xms512m -Xmx512m}) & 4 data partitions + 1 DLQ partition; 2\,GiB log retention cap per partition.\\
 HDFS NameNode \& DataNode & Heap 512\,MiB each & Bounds single-node metadata and block-serving heaps.\\
 MongoDB (7.0.16) & WiredTiger cache 1.5\,GiB & Caps page cache while indexing 4.12M recommendations and graph metrics.\\
 \midrule
-Combined batch ceiling & 8.375\,GiB JVM + WiredTiger & Nominal sum ($4.25 + 1.125 + 0.50 + 1.00 + 1.50$\,GiB) leaving $\sim$4--6\,GiB host RSS headroom.\\
+Combined batch ceiling & 8.375\,GiB JVM + WiredTiger & Nominal sum ($4.25 + 1.125 + 0.50 + 1.00 + 1.50$\,GiB); observed host peak 9.7\,GiB / 15\,GiB (incl.\ off-heap overhead) and 6.6\,GiB steady-state live.\\
 Engine benchmark & 2,048\,MiB RSS cap; 2 Spark cores & Pauses live streaming; compares Pandas RSS against Spark driver + worker RSS.\\
 \bottomrule
 \end{tabular}
@@ -539,11 +541,13 @@ unresolved futures are never counted as durable writes.
 Cleaned tables commit into seven ACID Apache Iceberg \texttt{1.12.0}
 tables on HDFS (\texttt{HadoopCatalog}, atomic
 \texttt{version-hint.text} commits). Figure \ref{fig:lakehouse-write}
-contrasts the unsorted \texttt{FanoutDataWriter} heap OOM
-(\texttt{\textasciitilde{}60} concurrent Parquet writers per
-\texttt{1,536\ MiB} executor) against our clustered sorted write
-(\texttt{fanout=false}, \textbf{1 writer/task}, \textbf{7 tables in
-\textasciitilde3 min}) and explicit backend RDD cleanup.
+contrasts the unsorted \texttt{FanoutDataWriter} heap OOM (where 2
+concurrent tasks per \texttt{1,536\ MiB} executor each held
+\texttt{\textasciitilde{}30} open daily Parquet
+\texttt{ColumnWriteStore} buffers simultaneously before flush) against
+our clustered sorted write (\texttt{fanout-enabled=false}, \textbf{1
+writer/task}, \textbf{7 tables in \textasciitilde3 min}) and explicit
+backend RDD cleanup.
 
 \begin{figure}[htbp]
 \centering
@@ -664,8 +668,9 @@ Three physical conclusions follow directly from Table
   slower than partition keys). Under Iceberg \texttt{1.12.0}
   (\texttt{BatchScan}), manifest min/max statistics prune
   \texttt{synthetic\_date} automatically, reducing scanned input from
-  \texttt{141.94\ MB} (\texttt{67} tasks) to \texttt{1.31\ MB}
-  (\texttt{3} tasks, \textbf{\texttt{108.6×} less I/O}) and wall time to
+  \texttt{141.94\ MB} (\texttt{135.36\ MiB}, \texttt{67} tasks) to
+  \texttt{1.31\ MB} (\texttt{1.25\ MiB}, \texttt{3} tasks,
+  \textbf{\texttt{108.6×} byte-exact I/O cut}) and wall time to
   \texttt{0.143\ s} (\texttt{0.109\ s} on explicit partition keys,
   \textbf{\texttt{15.4×}} faster than full scan).
 \item
@@ -746,13 +751,19 @@ Combining both the short (\texttt{30\ s}) and long (\texttt{120\ s})
 signed counts (\(\sigma_e \in \{+1, -1\}\), floored at \texttt{0})
 inside one window aggregation eliminates a \emph{third} state store:
 
-\[C_s(p,w)=\max\!\Bigl(0,\sum_{e\in[w-S,w)}\sigma_e\Bigr),\qquad
-C_l(p,w)=\max\!\Bigl(0,\sum_{e\in[w-L,w)}\sigma_e\Bigr),\]
+\[
+C_s(p,w)=\max\!\Bigl(0,\sum_{e\in[w-S,w)}\sigma_e\Bigr),\qquad
+C_l(p,w)=\max\!\Bigl(0,\sum_{e\in[w-L,w)}\sigma_e\Bigr),
+\]
 
-\[V(p,w)=\frac{C_s(p,w)(L/S)}{C_l(p,w)+1}\log(1+C_s(p,w)),\qquad
-Q(p,w)=\log(1+C_l(p,w)),\]
+\[
+V(p,w)=\frac{C_s(p,w)(L/S)}{C_l(p,w)+1}\log(1+C_s(p,w)),\qquad
+Q(p,w)=\log(1+C_l(p,w)),
+\]
 
-\[T(p,w)=0.7\,\widehat V(p,w) + 0.3\,\widehat Q(p,w).\]
+\[
+T(p,w)=0.7\,\widehat V(p,w) + 0.3\,\widehat Q(p,w).
+\]
 
 With \(L/S=4\) and equal long-window volume \(C_l=20\), a recent burst
 (\(C_s=10\)) scores \texttt{4.567} versus \texttt{0.419} for dispersed
@@ -1011,7 +1022,7 @@ multi-node Spark, Iceberg, Kafka, and serving clusters.
 \toprule
 \textbf{System layer} & \textbf{Distributed hazard} & \textbf{Generalized big-data control} & \textbf{Verified outcome}\\
 \midrule
-1. Lakehouse Writes & Unsorted partitioned writes multiply open columnar writers per task & Repartition \& sort by partition key (\texttt{fanout=false}) & Bounds memory to 1 writer/task\\
+1. Lakehouse Writes & Unsorted partitioned writes multiply open columnar writers per task & Repartition \& sort by partition key (\texttt{fanout-enabled=false}) & Bounds memory to 1 writer/task\\
 2. Physical Joins & Sort-Merge on star schemas causes cluster-wide shuffle \& disk spill & Dimension broadcast on verified small lookup relations & 7.10$\times$ faster; 47,809$\times$ less shuffle\\
 3. Iterative Spark RAM & SQL \texttt{.unpersist()} leaks non-SQL MLlib \& GraphX backend RDDs & Parquet lineage cut points + scope-exit backend RDD release & Zero silent factor/graph OOMs\\
 4. Skew \& Combinatorics & Heavy baskets ($\binom{m}{2}$) create task stragglers \& candidate blowups & Stage-1 retrieval cap ($\le$90) + symmetric 96-part edge shuffle & Bounds 10.25B pairs \& 238M edges\\
@@ -1026,21 +1037,11 @@ multi-node Spark, Iceberg, Kafka, and serving clusters.
 \end{tabular}
 \end{table}
 
-Across the pipeline, these eleven mechanisms reflect four foundational
-systems principles: \textbf{(1) bound fanout at storage and candidate
-boundaries} before heavy computation begins; \textbf{(2) match table
-formats and physical plans to access patterns} so metadata eliminates
-wasted I/O; \textbf{(3) separate stream admission, event-time eviction,
-and durable tombstones} instead of treating pod restarts as end-to-end
-recovery; and \textbf{(4) decouple asynchronous writers behind atomic
-version switches} verified with completed execution logs.
-
 \section{Conclusion}\label{conclusion}
 
-Using \texttt{33.82M} Instacart grocery interactions as a realistic
-dual-clock workload on a bounded \texttt{4}-core, \texttt{15\ GiB}
-cluster, this project demonstrates four verified big-data engineering
-outcomes:
+Using \texttt{33.82M} Instacart grocery interactions on a bounded
+\texttt{4}-core, \texttt{15\ GiB} (\texttt{0\ B} swap) cluster, this
+system demonstrates four verified big-data engineering outcomes:
 
 \begin{enumerate}
 \def\labelenumi{\arabic{enumi}.}
@@ -1048,14 +1049,13 @@ outcomes:
 \item
   \textbf{Bounded distributed storage \& compute:} Streaming PyArrow
   ingestion, Iceberg \texttt{1.12.0} \texttt{ClusteredDataWriter}
-  (\texttt{1} writer/task), Stage-1 candidate bounding
-  (\(\le 90\)/user), \texttt{96}-partition graph skew control, and
-  \texttt{algorithm\_stage()} JVM RDD cleanup (releasing \texttt{9}
-  GraphX and \texttt{2} MLlib backend caches during full-scale
-  execution) keep the entire pipeline running cleanly inside
-  \texttt{8.375\ GiB} nominal JVM+WiredTiger ceilings (\texttt{6.4\ GiB}
-  observed available host RAM on \texttt{15\ GiB}, \texttt{0\ B} swap),
-  publishing all \texttt{4,124,180} user recommendations in
+  (\texttt{fanout-enabled=false}, \texttt{1} writer/task), Stage-1
+  candidate bounding (\(\le 90\)/user), \texttt{96}-partition graph skew
+  control, and \texttt{algorithm\_stage()} JVM RDD cleanup execute all
+  \textbf{\texttt{9,170} full-scale batch tasks with \texttt{0} task
+  failures} inside \texttt{9.7\ GiB\ /\ 15\ GiB} peak host RAM
+  (\texttt{6.6\ GiB} steady-state live across all 9 containers),
+  publishing \texttt{4,124,180} user recommendations in
   \texttt{109.97\ s} and \texttt{49,688} graph metrics in
   \texttt{4.57\ s}.
 \item
@@ -1063,7 +1063,7 @@ outcomes:
   Iceberg queries achieve \textbf{\texttt{7.10×} join speedup
   (\texttt{47,809×} less shuffle, \texttt{0\ B} spill)} and
   \textbf{\texttt{108.6×} manifest-pruned scan I/O reduction}
-  (\texttt{141.94\ MB} \(\rightarrow\) \texttt{1.31\ MB}).
+  (\texttt{135.36\ MiB} \(\rightarrow\) \texttt{1.25\ MiB}).
 \item
   \textbf{Verifiable streaming correctness:} Watermarked dual-RocksDB
   \texttt{30\ s\ /\ 120\ s} windows, \texttt{3,000/5\ s} Kafka admission
@@ -1090,13 +1090,13 @@ outcomes:
 \toprule
 \textbf{Feature} & \textbf{Family} & \textbf{Weight} & \textbf{Definition}\\
 \midrule
-\texttt{f\_recent\_streak} & User--item & 0.236 & Consecutive recent orders containing $p$.\\
+\texttt{f\_recent\_streak} & User--item & 0.236 & Fraction of user's last 3 prior orders containing $p$ ($\min(1, \text{hits}_3 / 3)$).\\
 \texttt{f\_reorder\_recency} & User--item & 0.212 & Normalized exponential decay score ($h=5$).\\
 \texttt{f\_purchase\_ratio} & User--item & 0.186 & Fraction of user's prior orders containing $p$.\\
 \texttt{f\_user\_reorder\_ratio} & User prior & 0.116 & User's overall historical reorder rate.\\
 \texttt{f\_cycle\_alignment} & User--item & 0.066 & Alignment of current gap with item reorder cycle.\\
 \texttt{f\_user\_avg\_basket} & User prior & 0.064 & Mean distinct items per prior order for user $u$.\\
-\texttt{f\_item\_reorder\_prior} & Item prior & 0.041 & Global reorder fraction of $p$ across all users.\\
+\texttt{f\_item\_reorder\_prior} & Item prior & 0.041 & Blended item prior: $0.6 \cdot \text{reorder\_rate}_p + 0.4 \cdot \text{norm\_log}(\text{count}_p)$.\\
 \texttt{f\_graph\_affinity} & Graph & 0.032 & 1-hop co-purchase strength from user's recent items.\\
 \texttt{f\_als\_norm} & Collaborative & 0.031 & Normalized implicit ALS latent affinity ($r=32$).\\
 \texttt{f\_graph\_pagerank} & Graph & 0.017 & Global GraphFrames PageRank centrality of $p$.\\
@@ -1126,16 +1126,16 @@ outcomes:
 \texttt{profiles.full.executor\_memory} & \texttt{1536m} ($\times 2$) & Batch executor JVM heap cap\\
 \texttt{profiles.full.driver\_memory} & \texttt{1280m} & Batch driver JVM heap cap\\
 \texttt{profiles.full.shuffle\_partitions} & \texttt{24} & Matches 4-core full-scale parallelism\\
-\texttt{module1.read\_batch\_rows} & \texttt{65,536} & Bounded Arrow CSV streaming batch\\
-\texttt{module1.max\_open\_fact\_writers} & \texttt{32} & Bounds concurrent Parquet write handles\\
-\texttt{module4.als\_rank / iterations} & \texttt{32 / 10} & Implicit ALS latent size \& sweeps\\
-\texttt{module4.graph.edge\_partitions} & \texttt{96} & Controls 238.4M-pair graph skew\\
-\texttt{module4.candidate\_limits} & \texttt{35 / 20 / 15 / 20} & Bounds Stage-1 to $\le 90$ candidates/user\\
-\texttt{module4.ranker.max\_train\_users} & \texttt{15,000} & Caps fitting cohort ($\le 1.35$M rows)\\
-\texttt{streaming.live.windows} & \texttt{30s / 120s / 10s} & Combined short/long/slide RocksDB window\\
+\texttt{synthesis.read\_batch\_rows} & \texttt{65,536} & Bounded Arrow CSV streaming batch\\
+\texttt{synthesis.max\_open\_fact\_writers} & \texttt{32} & Bounds concurrent Parquet write handles\\
+\texttt{models.als.\{rank,max\_iter,alpha\}} & \texttt{32 / 10 / 10.0} & Implicit ALS latent size, sweeps \& confidence\\
+\texttt{models.graph.partitions} & \texttt{96} & Controls 238.4M-pair graph skew\\
+\texttt{models.ranker.*\_candidate\_k} & \texttt{35 / 20 / 15} (+20 pop) & Bounds Stage-1 to $\le 90$ candidates/user\\
+\texttt{models.ranker.max\_train\_users} & \texttt{15,000} & Caps fitting cohort ($\le 1.35$M rows)\\
+\texttt{streaming.live.\{window\_*,slide\}} & \texttt{30s / 120s / 10s} & Combined short/long/slide RocksDB window\\
 \texttt{streaming.live.watermark} & \texttt{30 seconds} & Event-time finalization \& eviction bound\\
-\texttt{streaming.live.max\_offsets} & \texttt{3,000 / 5 s} & Nominal $\sim 600$/s admission ceiling\\
-\texttt{serving.hybrid\_weights} & \texttt{(0.5, 0.2, 0.3)} & Default warm-user $(\alpha,\beta,\gamma)$ blend\\
+\texttt{streaming.live.max\_offsets\_per\_trigger} & \texttt{3,000} (per 5\,s) & Nominal $\sim 600$/s admission ceiling\\
+\texttt{models.hybrid.\{alpha,beta,gamma\}} & \texttt{(0.5, 0.2, 0.3)} & Default warm-user $(\alpha,\beta,\gamma)$ blend\\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -1209,15 +1209,15 @@ Traceability}\label{code-to-artifact-traceability}
 \toprule
 \textbf{Stage} & \textbf{Entrypoint / Module} & \textbf{Config owner} & \textbf{Persisted artifact}\\
 \midrule
-CSV Clean & \texttt{src/module1/clean.py} & \texttt{module1} & 6 cleaned Parquet files\\
-Event Gen & \texttt{src/module1/generate.py} & \texttt{module1} & \texttt{events.parquet} (33.82M)\\
-Lakehouse Ingest & \texttt{src/module1/lakehouse\_ingest.py} & \texttt{profiles.full} & 7 Iceberg tables on HDFS\\
+CSV Clean & \texttt{src/module1/clean.py} & \texttt{synthesis} & 6 cleaned Parquet files\\
+Event Gen & \texttt{src/module1/generate.py} & \texttt{synthesis} & \texttt{events.parquet} (33.82M)\\
+Lakehouse Ingest & \texttt{src/module1/lakehouse\_ingest.py} & \texttt{storage.iceberg} & 7 Iceberg tables on HDFS\\
 Batch Benchmarks & \texttt{src/module2/benchmarks.py} & \texttt{profiles.full} & \texttt{results/module2/live/}\\
-ALS / Graph / Ranker & \texttt{src/module4/ranker.py} & \texttt{module4} & \texttt{results/module4/live/}\\
-MongoDB Serving & \texttt{src/module4/sink\_mongo.py} & \texttt{serving} & Versioned MongoDB collections\\
+ALS / Graph / Ranker & \texttt{src/module4/ranker.py} & \texttt{models} & \texttt{results/module4/live/}\\
+MongoDB Serving & \texttt{src/module4/sink\_mongo.py} & \texttt{models.hybrid} & Versioned MongoDB collections\\
 Live Streaming & \texttt{src/module3/stream.py} & \texttt{streaming.live} & RocksDB ckpt + \texttt{events.dlq}\\
 Iceberg Sync & \texttt{src/module3/lakehouse\_sink.py} & \texttt{streaming.live} & \texttt{live\_events} tombstones\\
-Control Room API & \texttt{src/module4/dashboard/api.py} & \texttt{serving} & Live Demos A, B, C + locks\\
+Control Room API & \texttt{src/module4/dashboard/api.py} & \texttt{dashboard} & Live Demos A, B, C + locks\\
 Orchestration & \texttt{scripts/dashboard/demo.py} & \texttt{compose.yaml} & End-to-end live stack\\
 \bottomrule
 \end{tabular}

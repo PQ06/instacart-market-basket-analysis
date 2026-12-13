@@ -62,7 +62,7 @@ Walk left to right across the four rows in about 25 seconds. Each storage, compu
 \diagram{architecture}
 \end{center}
 
-**How it generalizes:** Each layer scales independently via partitioned storage, Kafka topics, and versioned serving; only our single-host testbed binds daemon heaps inside **15 GiB RAM / 0 B swap**.
+**Bounded 15 GiB host (0 B swap):** Explicit daemon caps (`8.375 GiB` nominal JVM+WiredTiger, replacing >5 GiB uncapped defaults) hold full-scale execution to **9.7 GiB peak** and **6.6 GiB steady-state live RAM**.
 
 ::: notes
 Uncapped JVM defaults across Kafka, HDFS, and Spark daemons reserve over 5 GiB before a single executor starts, causing Linux OOM kills on a 0 B swap host. Explicit heap ceilings (8.375 GiB combined JVM + WiredTiger cap) leave roughly 4-6 GiB worst-case host RSS headroom during full-scale batch execution.
@@ -106,7 +106,7 @@ Scoring all 206K users against 49.7K products creates 10.25 billion pairs (over 
 \includegraphics[width=.86\linewidth,height=.48\textheight,keepaspectratio]{latex/figures/basket-expansion.pdf}
 \end{center}
 
-**Three batch fixes:** **96** edge partitions tame **238.4M** pairs; sorted Iceberg `fanout=false` cuts **~60** writers to **1/task**; `algorithm_stage()` frees leaked MLlib/GraphX `getPersistentRDDs()`.
+**Three OOM/skew fixes:** **96** edge partitions tame **238.4M** pairs; sorted Iceberg `fanout-enabled=false` fixes Stage-30 `FanoutDataWriter` OOM (**~60 $\rightarrow$ 1** writer/task); `algorithm_stage()` frees MLlib/GraphX `getPersistentRDDs()` missed by `.unpersist()`.
 
 ::: notes
 Look at the orange bar: the largest 9.4% of baskets generate 47.7% of all 238.4M graph pairs. Pair that with two real OOM bugs we hit and fixed: unsorted Iceberg FanoutDataWriter OOM in Stage 30, and PySpark .unpersist() failing to free internal ALS/GraphX RDDs.
@@ -123,14 +123,14 @@ Look at the orange bar: the largest 9.4% of baskets generate 47.7% of all 238.4M
 \textbf{Iceberg 1.12.0 benchmark} & \textbf{Baseline arm} & \textbf{Optimized arm} & \textbf{Physical proof}\\
 \midrule
 Star-schema join (32.43M fact) & Sort-Merge 16.12\,s (292\,MB shuffle) & Broadcast 2.27\,s (6.1\,KB shuffle) & \textbf{7.10$\times$ faster}; 47,809$\times$ less shuffle; 0\,B spill\\
-7-day selective scan (33.8M rows) & Full scan 1.68\,s (141.9\,MB, 67 tasks) & Date/Part 0.14 / 0.11\,s (1.31\,MB, 3 tasks) & \textbf{108.6$\times$ less I/O} via Iceberg manifest stats\\
-Partitioned ingest (33.8M rows) & Default FanoutWriter (OOM at 1,536m) & Clustered + sorted (\texttt{fanout=false}) & \textbf{1 open writer/task}; 7 tables in $\sim$3\,min\\
+7-day selective scan (33.8M rows) & Full scan 1.68\,s (135.4\,MiB, 67 tasks) & Date/Part 0.14 / 0.11\,s (1.25\,MiB, 3 tasks) & \textbf{108.6$\times$ less I/O} (fixes Parquet date-filter gap)\\
+Partitioned ingest (33.8M rows) & Default FanoutWriter (OOM at 1,536m) & Clustered + sorted (\texttt{fanout-enabled=false}) & \textbf{1 open writer/task}; 7 tables in $\sim$3\,min\\
 \bottomrule
 \end{tabular}
 \end{center}
 \endgroup
 
-**Physical result:** On `SHA-256`-verified identical outputs, **7x--108x** gains come from removing **433 MB** of spill and **99%** of scanned bytes before adding hardware.
+**Physical result:** On `SHA-256`-verified identical outputs (**9,170** batch tasks, **0** failures), **7x--108x** gains come from removing **433 MB** of spill and **99%** of scanned bytes before adding hardware.
 
 \sources{Live Iceberg 1.12.0 full-data cluster (4 cores, 2x1,536 MiB exec, 24 shuffle partitions, median of 3 runs). Historical Parquet charts in Backup.}
 
@@ -160,7 +160,7 @@ Two key points here: combining 30s and 120s inside one aggregation avoids a thir
 \diagram{recovery}
 \end{center}
 
-**State isolation:** Verify each state owner separately. Checkpoints preserve `query_id` (**520** unique / **20** dedup), a separate incremental Iceberg `MERGE INTO` job writes cancel tombstones, and polling-based DLQ re-reads are documented **at-most-once**.
+**State isolation:** Checkpoints preserve `query_id` (**520** unique / **20** dedup); RocksDB net-0 cancel holds inside the **120 s** window while later cancels reconcile via Iceberg `MERGE INTO` tombstones; polling DLQ re-reads are documented **at-most-once**.
 
 ::: notes
 Never equate restarting a container with end-to-end exactly-once recovery. Note two clean boundaries: RocksDB net-0 cancel holds inside the 120s window (later cancels reconcile in the separate Iceberg batch sync), and our driver polling DLQ re-read is documented at-most-once on driver crash.
@@ -237,7 +237,7 @@ Demo C closes the loop back to Slide 1: live demand shifts recommendations withi
 \toprule
 \textbf{Distributed problem} & \textbf{Root cause} & \textbf{General big-data solution}\\
 \midrule
-Partitioned write OOM & Unsorted streaming writes multiply open columnar buffers/task & Repartition + sort by partition key (\texttt{fanout=false} $\rightarrow$ 1 writer/task)\\
+Partitioned write OOM & Unsorted streaming writes multiply open columnar buffers/task & Repartition + sort by partition key (\texttt{fanout-enabled=false} $\rightarrow$ 1 writer/task)\\
 Iterative Spark leaks & DataFrame \texttt{.unpersist()} ignores MLlib/GraphX backend RDDs & Break lineages to Parquet \& release backend RDDs on scope exit\\
 Physical plan variance & Unpruned Parquet scans \& sort-merge shuffle dominate I/O & Broadcast dimensions (47,809$\times$ less shuffle) \& Iceberg manifests (108.6$\times$ I/O)\\
 Bounded stream state & Overlapping sliding windows inflate off-heap RocksDB state & Combine short/long horizons in 1 operator; decouple offset cap vs. watermark\\
@@ -247,34 +247,10 @@ Coherence \& recovery & Pod restart $\neq$ checkpoint recovery $\neq$ torn servi
 \end{center}
 \endgroup
 
-**Portability:** Every control here holds whether deployed on 4 containers or a 100-node YARN/Kubernetes cluster. Testbed sizing is kept separate from big-data architecture.
+**Scope & portability:** Verified on **33.82M** rows (**9,170** tasks / **0** fails, **9.7 GiB** peak RAM) on a single 4-core / 15 GiB host with synthetic replay timestamps; every control holds unchanged on multi-node YARN/K8s clusters.
 
 ::: notes
-This slide is what professors remember: five real systems bugs we actually encountered on 33.8M rows, why they happened under the hood, and the exact invariant that eliminated each one permanently.
-:::
-
-
-## Engineering conclusions & experimental scope
-
-\phase{4 · Live verification \& architectural synthesis}
-\begingroup\small
-\begin{center}
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.24\linewidth}>{\raggedright\arraybackslash}p{0.33\linewidth}>{\raggedright\arraybackslash}p{0.35\linewidth}@{}}
-\toprule
-\textbf{System obligation} & \textbf{Adopted mechanism} & \textbf{Verified outcome}\\
-\midrule
-Bounded batch \& lakehouse & Iceberg \texttt{ClusteredWriter}, $\le$90 retrieval, 96 graph partitions, \texttt{algorithm\_stage} & 33.82M rows on 4c/15\,GiB; 7.10$\times$ join, 47,809$\times$ shuffle cut, 108.6$\times$ I/O\\
-Verifiable streaming state & 3,000/5\,s Kafka cap, dual RocksDB 30\,s/120\,s windows, \texttt{MERGE} tombstones & Exact dedup, net-0 cancel, \texttt{same query\_id} restart, explicit DLQ boundary\\
-Coherent live serving & Immutable MongoDB generations, atomic swap, $O(40)$ online blend & Zero torn reads; \texttt{unified\_logreg} NDCG@10 = \textbf{0.422} (+9.1\%); 4.12M rows in 110\,s\\
-\bottomrule
-\end{tabular}
-\end{center}
-\endgroup
-
-**Experimental scope:** Synthetic replay timestamps, single-host **4-core / 15 GiB** container budget, and live Control Room proofs without claiming multi-node horizontal scale.
-
-::: notes
-Thank the committee and offer to jump directly to any Backup slide (historical Parquet benchmarks, cache break-even, temporal split, Kubernetes topology, or pipeline.yaml parameters) during Q&A.
+This closing slide summarizes the five systems bugs we hit on 33.8M rows, their exact root causes, and our experimental scope boundary. Offer to jump directly to any Backup slide during Q&A.
 :::
 
 
@@ -379,7 +355,7 @@ Eight-pod Minikube manifest (`deploy/k8s/`) validates the identical decoupled to
 \midrule
 Batch Spark (\texttt{profiles.full}) & 4 cores; 2$\times$1,536m; 24 parts & Sequential batch execution\\
 Live streaming (\texttt{streaming.live}) & 2 cores; 2$\times$768m; 3,000/5\,s & Backpressure \& dual RocksDB\\
-Ingestion \& Iceberg & 65,536 rows; \texttt{fanout=false} & Constant RAM; 1 writer/task\\
+Ingestion \& Iceberg & 65,536 rows; \texttt{fanout-enabled=false} & Constant RAM; 1 writer/task\\
 Stage-1 \& Graph bounds & 35/20/15/20; 96 edge parts & $\le$90/user; 238.4M-pair skew\\
 Daemons (\texttt{compose.yaml}) & 512m Kafka/HDFS; 384m Spark & Zero OOM on 15\,GiB / 0\,B swap\\
 \bottomrule
