@@ -651,13 +651,22 @@ training.
 \begin{frame}{Five independent fault boundaries}
 \protect\phantomsection\label{five-independent-fault-boundaries}
 \phase{Appendix · Reference}
+\begingroup\footnotesize
+\renewcommand{\arraystretch}{1.25}
 \begin{center}
-\diagram{recovery}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.37\linewidth}@{}}
+\toprule
+\textbf{Fault Boundary} & \textbf{Recovery Mechanism} & \textbf{Verified Guarantee} \\
+\midrule
+\textbf{Process / Pod Restart} & Container recreated with a new process ID & Does \textbf{not} prove stream checkpoint continuity \\
+\textbf{Spark Checkpoint} & Committed Kafka offsets + RocksDB state & Same query continues (520 unique, 20 duplicates ignored) \\
+\textbf{Kafka DLQ Quarantine} & Driver re-reads corrupt payload offset range & Documented at-most-once if driver crashes mid-batch \\
+\textbf{Iceberg Lakehouse} & ACID snapshots + cancel tombstones & Idempotent \texttt{MERGE INTO} converges safely on replay \\
+\textbf{MongoDB Serving} & Validated staged collection + readiness flag & Atomic collection rename with no partial reads \\
+\bottomrule
+\end{tabular}
 \end{center}
-
-Checkpoints preserve stream identity and deduplication; driver DLQ
-re-reads are documented at-most-once; Iceberg tombstones persist late
-cancellations.
+\endgroup
 \end{frame}
 
 \begin{frame}{Single-host Kubernetes deployment topology}

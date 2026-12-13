@@ -1,15 +1,15 @@
 \begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{9}{11}\selectfont]
-\node[box,text width=1.8cm,minimum height=1.15cm] (w) at (0,1.5) {Historical user};
-\node[box,text width=2.8cm,minimum height=1.15cm] (m) at (3.6,1.5) {Personal Top-20\\Fixed batch generation};
-\node[live,text width=3.0cm,minimum height=1.15cm] (rw) at (10.5,1.5) {Hybrid Top-20\\$(\alpha,\beta,\gamma)=(0.5,0.2,0.3)$};
-\node[box,text width=1.8cm,minimum height=1.15cm] (c) at (0,-1.5) {New user};
+\node[box,text width=1.9cm,minimum height=1.15cm] (w) at (0,1.5) {Returning\\shopper};
+\node[box,text width=2.8cm,minimum height=1.15cm] (m) at (3.6,1.5) {Personal Top-20\\Fixed batch snapshot};
+\node[box,text width=3.1cm,minimum height=1.15cm] (rw) at (10.9,1.5) {\textbf{Hybrid Top-20}\\$(\alpha,\beta,\gamma)=(0.5,0.2,0.3)$};
+\node[box,text width=1.9cm,minimum height=1.15cm] (c) at (0,-1.5) {New\\shopper};
 \node[box,text width=2.8cm,minimum height=1.15cm] (n) at (3.6,-1.5) {No published\\personal list};
-\node[live,text width=3.0cm,minimum height=1.15cm] (rc) at (10.5,-1.5) {Trend-only Top-20\\Effective $(0,0,1)$};
-\node[live,text width=2.2cm,minimum height=1.05cm] (t) at (6.9,0) {Fresh global\\trend bundle};
+\node[box,text width=3.1cm,minimum height=1.15cm] (rc) at (10.9,-1.5) {\textbf{Trend-only Top-20}\\Effective $(0,0,1)$};
+\node[box,text width=2.3cm,minimum height=1.05cm] (t) at (6.3,0) {Fresh global\\trend bundle};
 \draw[flow] (w)--(m); \draw[flow] (c)--(n);
-\draw[flow] ([yshift=0.18cm]m.east)--([yshift=0.18cm]rw.west);
-\draw[flow] ([yshift=-0.18cm]n.east)--([yshift=-0.18cm]rc.west);
-\draw[flow] (t.east)--++(0.45,0)|-([yshift=-0.18cm]rw.west);
-\draw[flow] (t.east)--++(0.45,0)|-([yshift=0.18cm]rc.west);
-\node[font=\scriptsize,align=center,text width=12cm] at (5.2,-2.9) {Live purchases update global trends. Personalization updates only after live events enter historical training and a new batch generation is published.};
+\draw[flow] ([yshift=0.22cm]m.east)--([yshift=0.22cm]rw.west);
+\draw[flow] ([yshift=-0.22cm]n.east)--([yshift=-0.22cm]rc.west);
+\draw[flow] (t.east)--++(0.65,0)|-([yshift=-0.22cm]rw.west);
+\draw[flow] (t.east)--++(0.65,0)|-([yshift=0.22cm]rc.west);
+\node[font=\scriptsize,align=center,text width=12.5cm] at (5.45,-2.9) {Live purchases update global trends immediately. Personalization updates only after new orders enter batch training and a new snapshot is published.};
 \end{tikzpicture}

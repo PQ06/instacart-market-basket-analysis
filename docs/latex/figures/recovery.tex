@@ -1,23 +1,27 @@
 \begin{tikzpicture}[>=Stealth,font=\sffamily\fontsize{8.5}{10.5}\selectfont]
-\node[box,text width=2.8cm,minimum height=0.8cm] (p1) at (0,4.0) {Process / Pod\\Restart};
-\node[box,text width=4.0cm,minimum height=0.8cm] (p2) at (4.4,4.0) {Container recreated\\new process identity};
-\node[state,text width=4.0cm,minimum height=0.8cm] (p3) at (9.35,4.0) {Does NOT prove query\\checkpoint continuity};
+\node[font=\sffamily\footnotesize\bfseries,color=navy] at (0,6.50) {Fault Boundary};
+\node[font=\sffamily\footnotesize\bfseries,color=navy] at (4.55,6.50) {Recovery Mechanism};
+\node[font=\sffamily\footnotesize\bfseries,color=navy] at (9.75,6.50) {Verified Guarantee};
 
-\node[box,text width=2.8cm,minimum height=0.8cm] (c1) at (0,3.0) {Spark Query\\Checkpoint};
-\node[live,text width=4.0cm,minimum height=0.8cm] (c2) at (4.4,3.0) {Committed Kafka offsets\\+ RocksDB state};
-\node[live,text width=4.0cm,minimum height=0.8cm] (c3) at (9.35,3.0) {Preserves query identity\\(520 unique / 20 dedup)};
+\node[box,text width=2.8cm,minimum height=0.88cm] (p1) at (0,5.60) {\textbf{Process / Pod}\\Restart};
+\node[box,text width=4.1cm,minimum height=0.88cm] (p2) at (4.55,5.60) {Container recreated with\\new process identity};
+\node[box,text width=4.2cm,minimum height=0.88cm] (p3) at (9.75,5.60) {Does NOT prove stream\\checkpoint continuity};
 
-\node[box,text width=2.8cm,minimum height=0.8cm] (d1) at (0,2.0) {Kafka DLQ\\Quarantine};
-\node[box,text width=4.0cm,minimum height=0.8cm] (d2) at (4.4,2.0) {Driver offset-range\\poison payload re-read};
-\node[state,text width=4.0cm,minimum height=0.8cm] (d3) at (9.35,2.0) {Documented at-most-once\\on driver crash};
+\node[box,text width=2.8cm,minimum height=0.88cm] (c1) at (0,4.20) {\textbf{Spark Query}\\Checkpoint};
+\node[box,text width=4.1cm,minimum height=0.88cm] (c2) at (4.55,4.20) {Committed Kafka offsets\\+ RocksDB state};
+\node[box,text width=4.2cm,minimum height=0.88cm] (c3) at (9.75,4.20) {Same query continues\\(520 unique / 20 dedup)};
 
-\node[box,text width=2.8cm,minimum height=0.8cm] (i1) at (0,1.0) {Iceberg\\Lakehouse};
-\node[live,text width=4.0cm,minimum height=0.8cm] (i2) at (4.4,1.0) {ACID table snapshots\\+ cancel tombstones};
-\node[live,text width=4.0cm,minimum height=0.8cm] (i3) at (9.35,1.0) {Idempotent \texttt{MERGE INTO}\\converges on replay};
+\node[box,text width=2.8cm,minimum height=0.88cm] (d1) at (0,2.80) {\textbf{Kafka DLQ}\\Quarantine};
+\node[box,text width=4.1cm,minimum height=0.88cm] (d2) at (4.55,2.80) {Driver offset-range\\corrupt payload re-read};
+\node[box,text width=4.2cm,minimum height=0.88cm] (d3) at (9.75,2.80) {Documented at-most-once\\on driver crash};
 
-\node[box,text width=2.8cm,minimum height=0.8cm] (s1) at (0,0.0) {Serving\\Store};
-\node[live,text width=4.0cm,minimum height=0.8cm] (s2) at (4.4,0.0) {Validated snapshot\\or versioned pointer};
-\node[live,text width=4.0cm,minimum height=0.8cm] (s3) at (9.35,0.0) {Atomic pointer flip;\\zero torn reads};
+\node[box,text width=2.8cm,minimum height=0.88cm] (i1) at (0,1.40) {\textbf{Iceberg}\\Lakehouse};
+\node[box,text width=4.1cm,minimum height=0.88cm] (i2) at (4.55,1.40) {ACID table snapshots\\+ cancel tombstones};
+\node[box,text width=4.2cm,minimum height=0.88cm] (i3) at (9.75,1.40) {Idempotent \texttt{MERGE INTO}\\converges on replay};
+
+\node[box,text width=2.8cm,minimum height=0.88cm] (s1) at (0,0.00) {\textbf{Serving}\\Store};
+\node[box,text width=4.1cm,minimum height=0.88cm] (s2) at (4.55,0.00) {Validated staged collection\\+ readiness flag};
+\node[box,text width=4.2cm,minimum height=0.88cm] (s3) at (9.75,0.00) {Atomic MongoDB rename;\\no partial reads};
 
 \foreach \r in {p,c,d,i,s}{
   \draw[flow] (\r1.east)--(\r2.west);
