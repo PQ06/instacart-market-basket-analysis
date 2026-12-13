@@ -11,9 +11,25 @@ classoption:
   - t
 ---
 
-## The problem: two clocks in one grocery cart
+## Project overview: trend-aware grocery recommendation
 
-\phase{1 · Problem \& use-case}
+\phase{1 · Project overview}
+\begin{center}
+\includegraphics[width=.92\linewidth,height=.43\textheight,keepaspectratio]{latex/figures/project-overview.pdf}
+\end{center}
+
+- **Repeat & discovery:** Predict weekly staples (**59.0%**) from past orders while surfacing new products (**41.0%**) via ALS and co-purchase graphs.
+- **Live trend awareness:** Detect sudden store-wide demand surges within minutes and promote rising items into every top-20 list.
+- **Cold-start & low latency:** Serve new shoppers immediately from live trends and answer API requests in milliseconds without running Spark online.
+
+::: notes
+Before diving into the architecture, here is what our system does as a product. We build an online grocery recommendation system on the 33.82-million-row Instacart dataset. On the left, 59 percent of grocery purchases are repeat staples, while 41 percent are products a shopper has not bought before, so we need both personal history and discovery models. On the right, our system delivers four expected features: personalized staple prediction, new-item discovery, minute-level live trend detection, and instant cold-start lists for brand-new shoppers.
+:::
+
+
+## Problem characteristic: two time scales in one cart
+
+\phase{2 · Problem \& data characteristics}
 \begin{center}
 \diagram{two-clocks}
 \end{center}
@@ -29,14 +45,14 @@ Start with a concrete scenario. A regular shopper buys milk every week, while on
 
 ## Data skew: 59% reorders & 81% head volume
 
-\phase{2 · Data \& problem characteristics}
+\phase{2 · Problem \& data characteristics}
 \begin{center}
 \includegraphics[width=.84\linewidth,height=.44\textheight,keepaspectratio]{latex/figures/product-concentration.pdf}
 \end{center}
 
 - **Dataset scale:** **33.82M** purchase lines across **206,209** households and **49,688** distinct products.
 - **Strong repeat & head skew:** **58.97%** of purchases are reorders, and the top **10%** of items drive **81.4%** of volume.
-- **Why one model fails:** Personal history predicts staples well, but ALS, graphs, and live trends are needed for discovery and new shoppers.
+- **Multi-signal requirement:** Personal history predicts staples well, while ALS, graphs, and live trends cover discovery and new shoppers.
 
 ::: notes
 Before picking any Big-Data tool, look closely at the dataset itself. Nearly 59 percent of purchases are repeat staples, so personal history is strong, yet it can never recommend a new product. Meanwhile, just 10 percent of products account for 81.4 percent of total volume. Supporting repeat habits, product discovery, and live store surges requires three separate workloads: historical aggregations, iterative collaborative and graph models, and real-time streaming.
@@ -45,39 +61,39 @@ Before picking any Big-Data tool, look closely at the dataset itself. Nearly 59 
 
 ## Hidden quadratic skew: large baskets dominate pairs
 
-\phase{2 · Data \& problem characteristics}
+\phase{2 · Problem \& data characteristics}
 \begin{center}
 \includegraphics[width=.86\linewidth,height=.46\textheight,keepaspectratio]{latex/figures/basket-expansion.pdf}
 \end{center}
 
 - **Large baskets explode pair counts:** Just **9.4%** of baskets (>20 items) produce **47.7%** of all **238.43M** co-purchase pairs.
 - **All-pairs scoring is infeasible:** Scoring every household against every product creates **10.25B** pairs (>800 GB for 10 features).
-- **Why row counts mislead:** Raw input size hides the true compute cost; we must cap pair expansion before model training.
+- **Compute cost vs.\ row count:** Raw input size hides quadratic pair growth; expansion must be capped before model training.
 
 ::: notes
 Row count alone is misleading in grocery analytics. A basket of m products creates m times (m minus 1) over 2 co-purchase pairs. Across 3.21 million prior baskets, the largest 9.4 percent of orders generate nearly half of all 238.43 million raw pairs, causing heavy shuffle skew. Scoring all 206,209 users against all 49,688 products would produce 10.25 billion rows. That physical reality drives every architecture choice that follows.
 :::
 
 
-## Why Lambda + Apache Iceberg fits this workload
+## System architecture: Lambda + Apache Iceberg 1.12
 
-\phase{3 · Techniques \& why they fit}
+\phase{3 · System architecture \& techniques}
 \begin{center}
 \diagram{architecture}
 \end{center}
 
-- **Why Lambda instead of pure Kappa:** 10-pass global ALS and 10-iteration PageRank require fixed batch snapshots, not unbounded streaming state.
-- **Why Iceberg instead of plain Parquet:** Adds manifest file pruning, atomic `MERGE INTO` cancellations, and small-file compaction.
+- **Lambda over pure Kappa:** 10-pass global ALS and 10-iteration PageRank require fixed batch snapshots, not unbounded streaming state.
+- **Iceberg over plain Parquet:** Adds manifest file pruning, atomic `MERGE INTO` cancellations, and small-file compaction.
 - **Strict 15 GiB host budget:** Explicit memory caps (**8.375 GiB** total nominal) keep full execution safely inside **15 GiB** with zero swap.
 
 ::: notes
-Why choose Lambda plus Apache Iceberg instead of a streaming-only Kappa design? Because global matrix factorization and stationary PageRank iterate ten times over 32.4 million historical lines, so maintaining exact global iterative state inside a stream is impractical on bounded memory. Pairing HDFS and Iceberg for batch with Kafka and RocksDB for streaming separates both clocks cleanly, while explicit memory caps prevent Linux OOM kills on our zero-swap host.
+We use a Lambda architecture backed by Apache Iceberg rather than a streaming-only Kappa design. Global matrix factorization and stationary PageRank iterate ten times over 32.4 million historical lines, which requires fixed batch snapshots on bounded memory. Pairing HDFS and Iceberg for batch with Kafka and RocksDB for streaming separates both clocks cleanly, while explicit memory caps prevent Linux OOM kills on our zero-swap host.
 :::
 
 
 ## 1:1 mapping: each ML stage to its Big-Data control
 
-\phase{3 · Techniques \& why they fit}
+\phase{3 · System architecture \& techniques}
 \begingroup\footnotesize
 \renewcommand{\arraystretch}{1.18}
 \begin{center}
@@ -102,7 +118,7 @@ This table maps every ML product stage to the physical bottleneck it hits on 15 
 
 ## Bounding ML: 10.25B pairs down to 90 per user
 
-\phase{3 · Techniques \& why they fit}
+\phase{3 · System architecture \& techniques}
 \begin{center}
 \diagram{candidates}
 \end{center}
@@ -118,7 +134,7 @@ Before fitting our Stage-2 logistic ranker, we bound the computation in three wa
 
 ## Fixing memory failures at full 33.82M-row scale
 
-\phase{3 · Techniques \& why they fit}
+\phase{3 · System architecture \& techniques}
 \begin{center}
 \diagram{lakehouse-write}
 \end{center}
@@ -134,7 +150,7 @@ Default Spark settings worked on small samples but crashed repeatedly at 33.82 m
 
 ## Speed layer: detecting bursts with bounded state
 
-\phase{3 · Techniques \& why they fit}
+\phase{3 · System architecture \& techniques}
 \begin{center}
 \includegraphics[width=.88\linewidth,height=.45\textheight,keepaspectratio]{latex/figures/demand-patterns.pdf}
 \end{center}
@@ -150,7 +166,7 @@ In the speed layer, raw 2-minute volume cannot tell a sudden surge from steady b
 
 ## Handling bad data, crashes, and cancellations
 
-\phase{3 · Techniques \& why they fit}
+\phase{3 · System architecture \& techniques}
 \begin{center}
 \diagram{lakehouse-acid}
 \end{center}
@@ -166,7 +182,7 @@ Real streams face corrupt payloads, duplicates, worker crashes, and cancellation
 
 ## Serving layer: fast, safe updates without Spark
 
-\phase{3 · Techniques \& why they fit}
+\phase{3 · System architecture \& techniques}
 \begin{center}
 \diagram{user-freshness}
 \end{center}
@@ -189,7 +205,7 @@ Online serving never launches a Spark job. Batch writes all 4.12 million recomme
 
 - **Broadcast-Hash join:** **7.10x faster** (16.12 s $\rightarrow$ 2.27 s), removing **292 MB** fact shuffle and **433 MB** spill on identical outputs.
 - **Iceberg manifest pruning:** **108.6x less I/O** (141.9 MB $\rightarrow$ 1.31 MB, 67 $\rightarrow$ 3 tasks), eliminating plain Parquet's date-filter penalty.
-- **Why testing at scale matters:** At 795K rows broadcast gave no speedup; at **33.82M** rows all **9,170** tasks passed with **0** failures in **9.7 GiB** peak RAM.
+- **Full-scale stability:** Broadcast gave no gain at 795K rows; at **33.82M** rows all **9,170** tasks passed with **0** failures in **9.7 GiB** peak RAM.
 
 ::: notes
 Here are the live measurements on our Iceberg 1.12.0 cluster, all verified with SHA-256 identical outputs across three runs. Broadcasting small catalog dimensions cuts join runtime 7.10 times by removing 292 megabytes of fact shuffle and 433 megabytes of spill, whereas at 795K rows broadcast gave no speedup at all. On the right, Iceberg's manifest evaluator skips 64 of 67 data files before opening a single Parquet footer. Across the full batch pipeline, all 9,170 Spark tasks finished with zero failures inside 9.7 GiB peak RAM.
