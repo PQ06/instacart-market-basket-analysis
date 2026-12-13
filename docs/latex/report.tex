@@ -519,7 +519,7 @@ constraints:
   convex logistic regression over gradient-boosted trees or deep neural
   networks because it fits in a single distributed pass with zero
   driver-side data collection, provides transparent normalized feature
-  weights, and scales linearly across executors---trading away nonlinear
+  weights, and scales linearly across executors, trading away nonlinear
   feature-interaction capacity in favor of bounded memory and
   operational simplicity. Because Stage-1 recall caps what Stage 2 can
   ever see (0.53703 on the official holdout), candidate recall is
@@ -539,10 +539,12 @@ Figure \ref{fig:arch} illustrates the complete Lambda and Apache Iceberg
 1.12.0 architecture. Cleaned relational tables and deterministic replay
 feeds land on HDFS under a Hadoop-backed Iceberg catalog. Spark batch
 jobs \citep{armbrust2015} compute prior product, department, user, and
-hour-of-day KPIs, materialize reusable user features back into Iceberg,
-fit ALS, GraphFrames PageRank \citep{dave2016}, and the Stage-2 logistic
-ranker, and publish validated snapshots to MongoDB. In parallel, Kafka
-ingests purchase and cancellation events for Spark Structured Streaming
+hour-of-day KPIs (verifying exact prior-only pivot and unpivot row-count
+parity across all 32,434,489 prior lines), materialize reusable user
+features back into Iceberg, fit ALS, GraphFrames PageRank
+\citep{dave2016}, and the Stage-2 logistic ranker, and publish validated
+snapshots to MongoDB. In parallel, Kafka ingests purchase and
+cancellation events for Spark Structured Streaming
 \citep{armbrust2018,sparkguide} and incremental Iceberg reconciliation.
 
 \begin{figure}[htbp]
@@ -570,7 +572,7 @@ tasks, \texttt{0} failures).
 \begin{table}[htbp]
 \centering
 \small
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.31\linewidth}r>{\raggedright\arraybackslash}p{0.49\linewidth}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.26\linewidth}r>{\raggedright\arraybackslash}p{0.43\linewidth}@{}}
 \toprule
 \textbf{Service / workload} & \textbf{Nominal cap} & \textbf{Role and memory boundary} \\
 \midrule
@@ -678,7 +680,7 @@ hardware:
   disk-only RDD persistence; materializing stage outputs to HDFS Parquet
   cleanly cuts Catalyst execution lineages. Equally important, calling
   DataFrame unpersist in PySpark only evicts entries from Spark SQL's
-  cache manager---it does \textbf{not} release internal Scala RDDs
+  cache manager; it does \textbf{not} release internal Scala RDDs
   registered directly on \texttt{SparkContext} by \texttt{ALS} or GraphX
   \texttt{PageRank}. Wrapping iterative algorithms in a lifecycle scope
   that materializes outputs to Parquet, reloads them cleanly, and diffs
@@ -813,8 +815,8 @@ inside two 768 MiB executors:
 \item
   \textbf{Append mode, static per-batch ranking, and dual time-scale
   profiles:} Global top-20 ranking and cross-product max-normalization
-  require seeing \emph{all} products finalized for a given window
-  end---an operation Spark cannot execute inside a continuous stateful
+  require seeing \emph{all} products finalized for a given window end,
+  an operation Spark cannot execute inside a continuous stateful
   operator. Running the query in \texttt{append} mode emits each window
   strictly once after event time passes
   \(\text{window end} + 30\text{ s}\), handing a static DataFrame to
@@ -927,7 +929,7 @@ Two Lakehouse storage engineering properties warrant explicit attention:
   \texttt{ALTER\ TABLE\ ...\ SET\ TBLPROPERTIES} \emph{after} the
   \texttt{MERGE\ INTO} snapshot commits. Because the table merge and
   property update are two separate commits, a crash between them causes
-  the next sync to re-read the fenced Kafka offset range---an outcome
+  the next sync to re-read the fenced Kafka offset range, an outcome
   that is \textbf{provably safe solely because \texttt{MERGE\ INTO} with
   terminal tombstones is idempotent}.
 \item
@@ -1243,7 +1245,7 @@ contrasting order histories.
 \begin{table}[htbp]
 \centering
 \footnotesize
-\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.22\linewidth}>{\raggedright\arraybackslash}p{0.13\linewidth}r>{\raggedright\arraybackslash}p{0.47\linewidth}@{}}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.21\linewidth}>{\raggedright\arraybackslash}p{0.13\linewidth}r>{\raggedright\arraybackslash}p{0.43\linewidth}@{}}
 \toprule
 \textbf{Feature} & \textbf{Family} & \textbf{Norm.\ weight} & \textbf{Definition} \\
 \midrule

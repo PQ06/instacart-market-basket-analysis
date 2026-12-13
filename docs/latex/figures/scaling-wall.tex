@@ -1,25 +1,29 @@
-\begin{tikzpicture}[font=\sffamily\footnotesize]
-\node[font=\sffamily\footnotesize\bfseries,color=navy] at (0,4.2) {Recommendation Workload};
-\node[font=\sffamily\footnotesize\bfseries,color=orange] at (4.75,4.2) {Physical Scale Hazard (15 GiB)};
-\node[font=\sffamily\footnotesize\bfseries,color=teal] at (10.15,4.2) {Big-Data Control};
+\begin{tikzpicture}[font=\sffamily\scriptsize]
+\node[font=\sffamily\footnotesize\bfseries,color=navy] at (0,6.45) {ML / Product Stage};
+\node[font=\sffamily\footnotesize\bfseries,color=orange] at (4.75,6.45) {Scale \& Real-World Challenge};
+\node[font=\sffamily\footnotesize\bfseries,color=teal] at (10.50,6.45) {Big-Data Core Solution};
 
-\node[box,text width=3.4cm,minimum height=0.92cm] (w1) at (0,3.25) {33.8M daily interactions};
-\node[state,text width=4.2cm,minimum height=0.92cm] (h1) at (4.75,3.25) {$\sim$60 Parquet writers (OOM)\\\& 142 MB full scans};
-\node[live,text width=4.7cm,minimum height=0.92cm] (c1) at (10.15,3.25) {Iceberg ClusteredWriter (1/task)\\\& manifest pruning (108.6$\times$)};
+\node[box,text width=3.55cm,minimum height=0.90cm] (w1) at (0,5.52) {\textbf{1. Ingestion \& History}\\33.8M order lines};
+\node[state,text width=4.45cm,minimum height=0.90cm] (h1) at (4.75,5.52) {$\sim$60 open Parquet writers (OOM)\\\& 142 MB unpruned scans};
+\node[live,text width=5.55cm,minimum height=0.90cm] (c1) at (10.50,5.52) {\textbf{HDFS + Iceberg 1.12:} clustered writer\\(1/task) \& 108.6$\times$ manifest pruning};
 
-\node[box,text width=3.4cm,minimum height=0.92cm] (w2) at (0,2.05) {10.25B pairs \& 3.2M baskets};
-\node[state,text width=4.2cm,minimum height=0.92cm] (h2) at (4.75,2.05) {238.4M graph pairs, 292 MB\\shuffle \& leaked JVM RDDs};
-\node[live,text width=4.7cm,minimum height=0.92cm] (c2) at (10.15,2.05) {$\le$90 retrieval, Broadcast join,\\96 partitions \& RDD release};
+\node[box,text width=3.55cm,minimum height=0.90cm] (w2) at (0,4.14) {\textbf{2. Feature \& KPI Joins}\\32.4M fact $\times$ catalog dims};
+\node[state,text width=4.45cm,minimum height=0.90cm] (h2) at (4.75,4.14) {292 MB fact shuffle\\\& 433 MB memory/disk spill};
+\node[live,text width=5.55cm,minimum height=0.90cm] (c2) at (10.50,4.14) {\textbf{Spark SQL:} Broadcast-Hash join\\(7.10$\times$ faster, 6.1 KB shuffle, 0 B spill)};
 
-\node[box,text width=3.4cm,minimum height=0.92cm] (w3) at (0,0.85) {Live surges, dups \& cancels};
-\node[state,text width=4.2cm,minimum height=0.92cm] (h3) at (4.75,0.85) {3.3$\times$ burst backlog, late\\events \& unbounded state};
-\node[live,text width=4.7cm,minimum height=0.92cm] (c3) at (10.15,0.85) {Kafka 3,000/5s cap, dual RocksDB\\\& Iceberg \texttt{MERGE} tombstones};
+\node[box,text width=3.55cm,minimum height=0.90cm] (w3) at (0,2.76) {\textbf{3. ALS, Graph \& Ranker}\\10.25B pairs \& 3.2M baskets};
+\node[state,text width=4.45cm,minimum height=0.90cm] (h3) at (4.75,2.76) {238.4M skewed graph pairs\\\& leaked MLlib/GraphX RDDs};
+\node[live,text width=5.55cm,minimum height=0.90cm] (c3) at (10.50,2.76) {\textbf{Spark ML/Graph:} $\le$90/user cap,\\96 partitions \& scope RDD release};
 
-\node[box,text width=3.4cm,minimum height=0.92cm] (w4) at (0,-0.35) {4.12M recs + live trends};
-\node[state,text width=4.2cm,minimum height=0.92cm] (h4) at (4.75,-0.35) {Driver collect blowup\\\& torn cross-store reads};
-\node[live,text width=4.7cm,minimum height=0.92cm] (c4) at (10.15,-0.35) {Staged bulk sink (streaming)\\\& atomic MongoDB rename};
+\node[box,text width=3.55cm,minimum height=0.90cm] (w4) at (0,1.38) {\textbf{4. Live Trends \& Cancels}\\bursts, dups, poison \& late};
+\node[state,text width=4.45cm,minimum height=0.90cm] (h4) at (4.75,1.38) {3.3$\times$ burst backlog, JVM state\\OOM \& resurrected cancels};
+\node[live,text width=5.55cm,minimum height=0.90cm] (c4) at (10.50,1.38) {\textbf{Kafka + RocksDB + Iceberg:} 3,000/5s\\cap, 12-pane state, DLQ \& tombstones};
 
-\foreach \i in {1,2,3,4}{
+\node[box,text width=3.55cm,minimum height=0.90cm] (w5) at (0,0.00) {\textbf{5. Online Top-20 Serving}\\4.12M recs + live trends};
+\node[state,text width=4.45cm,minimum height=0.90cm] (h5) at (4.75,0.00) {Driver collect blowup, torn\\reads \& full collection scans};
+\node[live,text width=5.55cm,minimum height=0.90cm] (c5) at (10.50,0.00) {\textbf{MongoDB + FastAPI:} atomic rename,\\compound \texttt{IXSCAN} \& $\le$40 blend};
+
+\foreach \i in {1,2,3,4,5}{
   \draw[flow,draw=orange!80] (w\i.east) -- (h\i.west);
   \draw[flow] (h\i.east) -- (c\i.west);
 }
