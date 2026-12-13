@@ -199,6 +199,7 @@ h2 {
 .evidence-details { margin-top: 0.75rem; }
 .evidence-details > summary { cursor: pointer; color: var(--accent); font-size: 0.92rem; font-weight: 600; padding: 0.3rem 0; }
 .freshness-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin: 0.85rem 0; }
+.freshness-comparison:empty { margin: 0; }
 .comparison-card { display: flex; flex-direction: column; gap: 0.3rem; padding: 0.95rem 1.1rem; border: 2px solid var(--border); border-radius: 10px; background: var(--surface-alt); font-size: 0.95rem; }
 .comparison-card strong { font-size: 1.05rem; color: var(--text); }
 .comparison-card > span:not(.eyebrow) { color: var(--text); font-weight: 500; }
