@@ -432,12 +432,12 @@
     if (!$("bench-log-pd")) {
       box.innerHTML = `
         <div class="replay-track">
-          <div class="replay-head"><span>Pandas (${lim} MiB sampled RSS budget)</span><span id="bench-pd-badge"></span></div>
+          <div class="replay-head"><span>Pandas (${lim} MiB RSS cap)</span><span id="bench-pd-badge"></span></div>
           <div class="replay-bar"><div id="bench-pd-fill" class="replay-fill crash"></div></div>
           <div id="bench-pd-stage" class="replay-stage"></div>
         </div>
         <div class="replay-track">
-          <div class="replay-head"><span>Spark (${esc(data.spark_master)} | ${lim} MiB sampled total RSS budget)</span><span id="bench-sp-badge"></span></div>
+          <div class="replay-head"><span>Spark (${lim} MiB total RSS cap)</span><span id="bench-sp-badge"></span></div>
           <div class="replay-bar"><div id="bench-sp-fill" class="replay-fill spark"></div></div>
           <div id="bench-sp-stage" class="replay-stage"></div>
         </div>
@@ -933,8 +933,8 @@
       const ny = cy + r * Math.sin(angle);
       const strokeW = 1.5 + 4.5 * (n.weight / maxW);
       lines.push(`<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="${strokeW.toFixed(1)}" />`);
-      const mx = cx + r * 0.54 * Math.cos(angle);
-      const my = cy + r * 0.54 * Math.sin(angle);
+      const mx = cx + r * 0.62 * Math.cos(angle);
+      const my = cy + r * 0.62 * Math.sin(angle);
       const wLabel = fmtNum(n.weight);
       const pillW = Math.max(30, wLabel.length * 6.5 + 10);
       lines.push(`<rect x="${(mx - pillW / 2).toFixed(1)}" y="${(my - 8).toFixed(1)}" width="${pillW.toFixed(1)}" height="15" rx="4" fill="#0b1224" fill-opacity="0.92" />`);
@@ -950,14 +950,15 @@
     });
 
     const centerTitle = data.product_name.length > 22 ? data.product_name.slice(0, 21) + "…" : data.product_name;
+    const centerPillW = Math.min(156, Math.max(48, centerTitle.length * 6.8 + 14));
     wrap.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" width="100%" height="365" role="img" aria-label="Co-purchase graph">
         ${lines.join("")}
         ${nodes.join("")}
-        <circle cx="${cx}" cy="${cy}" r="28" fill="#0284c7" stroke="#f8fafc" stroke-width="2" />
+        <circle cx="${cx}" cy="${cy}" r="26" fill="#0284c7" stroke="#f8fafc" stroke-width="2" />
         <text x="${cx}" y="${cy + 3}" fill="#ffffff" font-size="10" font-weight="bold" text-anchor="middle">#${data.product_id}</text>
-        <rect x="${cx - 82}" y="${cy + 30}" width="164" height="16" rx="4" fill="#0b1224" fill-opacity="0.92" />
-        <text x="${cx}" y="${cy + 42}" fill="#38bdf8" font-size="11" font-weight="bold" text-anchor="middle">${esc(centerTitle)}</text>
+        <rect x="${(cx - centerPillW / 2).toFixed(1)}" y="${cy + 28}" width="${centerPillW.toFixed(1)}" height="16" rx="4" fill="#0b1224" fill-opacity="0.94" />
+        <text x="${cx}" y="${cy + 40}" fill="#38bdf8" font-size="11" font-weight="bold" text-anchor="middle">${esc(centerTitle)}</text>
       </svg>`;
     wrap.querySelectorAll(".graph-node").forEach((node) => {
       node.addEventListener("click", () => loadGraphNeighbors(Number(node.dataset.pid)));

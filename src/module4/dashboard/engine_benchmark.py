@@ -82,6 +82,7 @@ builder = (SparkSession.builder.master(master).appName("engine-capacity-experime
     .config("spark.driver.memory", cfg["spark_driver_memory"])
     .config("spark.executor.memory", cfg["spark_executor_memory"])
     .config("spark.sql.shuffle.partitions", str(cfg["shuffle_partitions"]))
+    .config("spark.sql.autoBroadcastJoinThreshold", "-1")
     .config("spark.sql.session.timeZone", "UTC")
     .config("spark.sql.ansi.enabled", "true")
     .config("spark.ui.enabled", "false"))
