@@ -36,9 +36,9 @@
 
     <section class="panel ops-panel" aria-label="Shared cluster control plane">
       <div class="panel-head">
-        <div>
-          <h2>Shared cluster</h2>
-          <p class="muted">4-core Spark Standalone cluster · serialized heavy jobs.</p>
+        <div class="ops-summary">
+          <strong>Shared cluster</strong>
+          <span>4-core Spark Standalone · serialized heavy jobs</span>
         </div>
         <div class="controls-inline">
           <span id="ops-mode-pill" class="badge-tag">Mode: —</span>
@@ -88,9 +88,6 @@
           <h3 class="subhead" id="catalyst-table-heading">Spark Plan Benchmarks (Bytes Read, Shuffle Read &amp; Wall Time)</h3>
           <div id="catalyst-table-wrap" class="table-wrap"></div>
           <hr class="sep" />
-          <h3 class="subhead" id="spark-stages-heading">Distributed Spark Job Execution Telemetry</h3>
-          <div id="spark-stages-wrap" class="table-wrap"></div>
-          <hr class="sep" />
           <details class="evidence-details"><summary>Data integrity, Iceberg snapshots &amp; ranking check</summary>
             <h3 class="subhead" id="integrity-contracts-heading">Data Integrity &amp; Iceberg Snapshots</h3>
             <div id="integrity-contracts-wrap" class="proof-box"></div>
@@ -128,6 +125,16 @@
           </article>
         </div>
       </div>
+
+      <article class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 id="spark-stages-heading">Distributed Spark Job Execution Telemetry</h2>
+            <p class="muted">Completed full-scale stage metrics from Spark EventLogs (tasks, I/O, shuffle, spill, GC, skew, executor time).</p>
+          </div>
+        </div>
+        <div id="spark-stages-wrap" class="table-wrap"></div>
+      </article>
     </section>
 
     <!-- SCENARIO B: STREAMING CORRECTNESS & RECOVERY DRILL -->
@@ -213,7 +220,10 @@
 
         <article class="panel">
           <div class="panel-head">
-            <h2>3 · Inspect finalized output</h2>
+            <div>
+              <h2>3 · Inspect finalized output</h2>
+              <p class="muted" style="font-size:0.82rem;margin:0.15rem 0 0">Columns: 30s / 120s count | normalized trend score</p>
+            </div>
             <span id="trend-window-pill" class="badge-tag">Waiting for window…</span>
           </div>
           <div id="trend-bars" class="bars-container"></div>
@@ -297,7 +307,8 @@
             <span id="hybrid-trend-pill" class="badge-tag">Speed Layer: checking…</span>
           </div>
         </div>
-        <div class="scenario-bar" style="margin-top:0.5rem;">
+        <hr class="step-divider" />
+        <div class="scenario-bar" style="margin-top:0.35rem;">
           <label>Serving mode
             <select id="serve-mode">
               <option value="hybrid">Hybrid merge (batch + graph + trend)</option>
@@ -315,9 +326,9 @@
             <select id="rush-product-select" style="min-width:15rem;"></select>
           </label>
           <button type="button" disabled id="btn-target-rush" class="btn btn-primary btn-sm">Send targeted events</button>
-          <span id="rush-countdown-bar" role="status" class="small-note muted" style="margin:0;">Sends +1,000 Kafka events and compares before/after ranks once the next window finalizes.</span>
+          <span id="rush-countdown-bar" role="status" class="small-note muted" style="margin:0;"></span>
         </div>
-        <div id="freshness-comparison" class="freshness-comparison" aria-live="polite"></div>
+        <div id="freshness-comparison" class="freshness-comparison" aria-live="polite"><p class="muted" style="margin:0">Send +1,000 targeted Kafka events to compare Before → After ranks while the batch model stays frozen.</p></div>
         <div id="serving-speed-strip" class="speed-strip proof-box">Measuring the API's source reads and final ranking…</div>
       </article>
 

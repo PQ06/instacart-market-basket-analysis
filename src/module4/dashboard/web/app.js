@@ -266,7 +266,7 @@
         head.textContent = `Distributed Spark Job Execution Telemetry (Run: ${m4Spark.run_dir})`;
       }
       stageWrap.innerHTML = stageRows.length
-        ? `<table>
+        ? `<table class="num-table">
             <thead><tr><th>Distributed Spark Stage</th><th>Tasks (Fails)</th><th>Input Read</th><th>Shuffle R / W</th><th>Spill (Mem / Disk)</th><th>GC / Skew</th><th>Executor Time</th></tr></thead>
             <tbody>${stageRows.map(([label, g]) => `
               <tr>
@@ -583,7 +583,7 @@
         <text x="${w - padR}" y="15" fill="#b45309" font-size="11" font-weight="700" text-anchor="end">Peak Compute: ${fmtNum(maxTrig)} ms</text>
         <text x="${padL - 5}" y="${padT + 4}" fill="#475569" font-size="10" text-anchor="end">${fmtNum(maxRate, 0)}</text>
         <text x="${w - padR + 5}" y="${padT + 4}" fill="#b45309" font-size="10">${esc(trigLabel)}</text>
-        <text x="${padL}" y="${h - 7}" fill="#475569" font-size="10.5">${pts.length} executed batch(es) (Batch #${pts[0].batch_id} → #${pts[pts.length - 1].batch_id})</text>
+        <text x="${padL}" y="${h - 7}" fill="#475569" font-size="10.5">${pts.length} batch(es) (#${pts[0].batch_id} → #${pts[pts.length - 1].batch_id}) · ━ Rate  ┄ Compute  ┈ RocksDB</text>
       </svg>`;
   }
 
@@ -767,9 +767,9 @@
       const dlqNote = latestDlq
         ? ` | Last DLQ: ${latestDlq.reason} (off ${latestDlq.offset})`
         : "";
-      $("stm-dedup-val").textContent = m.available ? `${fmtNum(dedupTot)} dup | ${fmtNum(wmDropTot)} late | ${fmtNum(dlqTot)} DLQ` : "0 | 0 | 0";
+      $("stm-dedup-val").textContent = m.available ? `${fmtNum(dedupTot)} / ${fmtNum(wmDropTot)} / ${fmtNum(dlqTot)}` : "0 / 0 / 0";
       $("stm-dedup-sub").textContent = m.available
-        ? `Valid: ${fmtNum(validTot)}${dlqNote} | ${state.lastDispatchedText}`
+        ? `Dup / Late / DLQ | Valid: ${fmtNum(validTot)}${dlqNote}`
         : state.lastDispatchedSub;
 
       const wmText = snap.event_time_watermark ? new Date(snap.event_time_watermark).toLocaleTimeString() : "Priming";
@@ -1136,7 +1136,7 @@
             <span class="rec-badges">
               ${deltaBadge}
               ${item.from_model ? `<span class="tag-pill">BATCH</span>` : ""}
-              ${item.from_trend ? `<span class="tag-pill tag-spike">LIVE TREND</span>` : ""}
+              ${item.from_trend && item.from_model ? `<span class="tag-pill tag-spike">LIVE TREND</span>` : ""}
             </span>
           </div>
           <div class="score-stack" title="α Model ${cAlpha.toFixed(3)} | β Graph ${cBeta.toFixed(3)} | γ Trend ${cGamma.toFixed(3)}">
@@ -1231,6 +1231,9 @@
       const kf = cl.kafka || {};
       const mg = cl.mongo || {};
       const stm = sm?.metrics || {};
+      if ($("kafka-lag-strip") && kf.available) {
+        $("kafka-lag-strip").innerHTML = `Topic <strong>${esc(kf.topic)}</strong> | <strong>${kf.partitions}</strong> partitions | End offsets: <code>${esc(JSON.stringify(kf.end_offsets))}</code> | Consumer lag: <strong>${fmtNum(kf.total_lag)}</strong>`;
+      }
 
       $("cluster-spark-box").innerHTML = sp.available
         ? `<p><strong>Workers (${sp.workers.length}):</strong> ${sp.cores_used}/${sp.cores_total} cores allocated (${sp.cores_total - sp.cores_used} free cores for one ad-hoc Spark job)</p>

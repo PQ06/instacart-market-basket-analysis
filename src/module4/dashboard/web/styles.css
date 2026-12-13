@@ -135,20 +135,35 @@ h2 {
 .ops-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1.4rem;
-  font-size: 0.9rem;
+  align-items: center;
+  gap: 0.45rem 1.25rem;
+  font-size: 0.88rem;
   color: var(--muted);
 }
 .ops-summary strong { color: var(--text); }
-.ops-details { margin-top: 0.55rem; }
+.ops-details { margin-top: 0.4rem; }
 .ops-details > summary {
   cursor: pointer;
-  font-size: 0.88rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--accent);
   width: fit-content;
 }
 .ops-details[open] > summary { margin-bottom: 0.45rem; }
+.ops-panel { padding: 0.55rem 1rem; margin-bottom: 0.75rem; }
+.ops-panel .panel-head { margin-bottom: 0.35rem; align-items: center; }
+.ops-panel .proof-box { padding: 0.45rem 0.75rem; background: var(--surface-alt); }
+.toggle-label {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.panel + .panel, .panel + .kpi-grid { margin-top: 1rem; }
+.freshness-comparison > p { grid-column: 1 / -1; margin: 0; }
+.num-table td:not(:first-child), .num-table th:not(:first-child) { white-space: nowrap; }
+.step-divider { border: 0; border-top: 1px dashed var(--border); margin: 0.7rem 0; }
 
 .receipt-box { margin-top: 0.65rem; }
 .proof-box.scrollable { max-height: 360px; overflow-y: auto; }
