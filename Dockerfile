@@ -117,7 +117,7 @@ COPY requirements-dev.txt /workspace/requirements-dev.txt
 
 COPY scripts/k8s/api_readiness.py /workspace/scripts/k8s/api_readiness.py
 
-RUN chmod -R a+rX /workspace
+RUN chmod -R a+rX /workspace /usr/local/lib/python*
 USER 10001:10001
 EXPOSE 8000
 CMD ["python3", "-c", "print('Kubernetes runner image; specify an explicit workload command')"]
@@ -156,7 +156,7 @@ ENV PYTHONPATH=/workspace \
     HOME=/tmp \
     SPARK_LOCAL_DIRS=/tmp/spark \
     MODULE4_COMMIT=${MODULE4_COMMIT}
-RUN chmod -R a+rX /workspace
+RUN chmod -R a+rX /workspace /usr/local/lib/python*
 USER 10001:10001
 RUN python3 -c "from scripts.k8s.config import load_timeouts_config; load_timeouts_config()"
 CMD ["python3", "-c", "print('Kubernetes pipeline image; specify an explicit bounded task')"]
